@@ -58,6 +58,9 @@
                 android:layout_marginTop="4dp"
                 android:enabled="false"
                 android:text="@string/quit_pemesa"
+                android:backgroundTint="@color/quit_button_background"
+                app:backgroundTint="@color/quit_button_background"
+                android:textColor="@color/quit_button_text"
                 android:textAllCaps="false"
                 android:textSize="12sp" />
         </LinearLayout>

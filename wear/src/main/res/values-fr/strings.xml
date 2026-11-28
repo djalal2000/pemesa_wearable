@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="quit_pemesa">Quitter PEMESA</string>
+    <string name="quit_pemesa">Quitter</string>
     <string name="quit_active">Arrêtez la collecte depuis le téléphone.</string>
     <string name="quit_pending">Transmission des données restantes.</string>
     <string name="quit_control">Une commande est en cours.</string>
