@@ -46,6 +46,7 @@ class RecordingService : Service() {
         override fun run() {
             if (!foreground) return
             val state = manager.serviceState()
+            manager.persistSessionReport()
             updateProtection(state)
             if (state.message != lastNotification) {
                 lastNotification = state.message

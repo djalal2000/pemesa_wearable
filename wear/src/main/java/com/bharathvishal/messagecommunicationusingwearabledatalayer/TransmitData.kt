@@ -101,6 +101,8 @@ class TransmissionService(private val debugLogs: Boolean = false, private val on
         var pending = 0L
         var failures = 0L
         var pendingRecords = 0L
+        var acceptedRecords = 0L
+        var unconfirmedRecords = 0L
         var last = "NONE"
     }
 
@@ -162,6 +164,7 @@ class TransmissionService(private val debugLogs: Boolean = false, private val on
             if ((stats === wearableWrites && stats.pendingRecords + records > maxWearableRecords) ||
                 queue.trySend(data).isFailure) {
                 stats.failures++
+                stats.unconfirmedRecords += records
                 val changed = stats.last != "ERROR"
                 stats.last = "ERROR"
                 if (changed) publishStatusLocked()
@@ -178,6 +181,8 @@ class TransmissionService(private val debugLogs: Boolean = false, private val on
         synchronized(writeLock) {
             stats.pending -= submissions.toLong()
             stats.pendingRecords -= records
+            if (accepted == true) stats.acceptedRecords += records
+            else stats.unconfirmedRecords += records
             if (accepted != null) {
                 if (accepted && stats.last == "ERROR") HealthJournal.add(HealthCode.WRITE_RECOVERED)
                 val previous = stats.last
@@ -202,6 +207,26 @@ class TransmissionService(private val debugLogs: Boolean = false, private val on
     }
 
     fun writeStatus(): JSONObject = synchronized(writeLock) { statusLocked() }
+
+    /** Called only before a new acquisition, after all previous writes finish. */
+    internal fun resetSessionCounts() = synchronized(writeLock) {
+        check(activityWrites.pending + wearableWrites.pending == 0L)
+        for (stats in listOf(activityWrites, wearableWrites)) {
+            stats.acceptedRecords = 0L
+            stats.unconfirmedRecords = 0L
+        }
+    }
+
+    internal fun sessionCounts(): JSONObject = synchronized(writeLock) {
+        JSONObject()
+            .put("activityAccepted", activityWrites.acceptedRecords)
+            .put("activityUnconfirmed", activityWrites.unconfirmedRecords)
+            .put("activityPending", activityWrites.pendingRecords)
+            .put("wearableAccepted", wearableWrites.acceptedRecords)
+            .put("wearableUnconfirmed", wearableWrites.unconfirmedRecords)
+            .put("wearablePending", wearableWrites.pendingRecords)
+            .put("pendingBatches", activityWrites.pending + wearableWrites.pending)
+    }
 
 
     /** Add optional study metadata through the same bounded activity queue, never on the UI thread. */

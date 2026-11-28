@@ -126,6 +126,60 @@ class WearCommunicationManager(
     private var segmentEnd = 0L
     private var lastInvalidNotice = 0L
     private var lastReportedInvalid = false
+    private val reportPrefs = context.getSharedPreferences("pemesa_session_reports_v1", Context.MODE_PRIVATE)
+    private var reportSession: String? = null
+    private var reportOwner: String? = null
+    private var reportVerified = false
+    private var reportDuration = 0L
+    private var reportEnd = 0L
+    private var reportBatteryStart = -1
+    private var reportBatteryEnd = -1
+    private var lastReportJson = ""
+
+    private fun batteryPercent(): Int {
+        val battery = context.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
+        return battery?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            ?.takeIf { it in 0..100 } ?: -1
+    }
+
+    /** Persist a stopped session, including changes as asynchronous writes finish. */
+    internal fun persistSessionReport(): org.json.JSONObject? = synchronized(recordingLock) {
+        val id = reportSession ?: return@synchronized null
+        val owner = reportOwner ?: return@synchronized null
+        if (!reportVerified || reportEnd <= 0L) return@synchronized null
+        val report = transmit.sessionCounts()
+            .put("session", id).put("watchId", watchId)
+            .put("startedAt", sessionEpoch).put("endedAt", reportEnd)
+            .put("durationMs", reportDuration).put("hz", 1000L / samplingPeriodMs)
+            .put("samples", sequence).put("batteryStart", reportBatteryStart)
+            .put("batteryEnd", reportBatteryEnd).put("stopVerified", true)
+        val encoded = org.json.JSONObject().put("owner", owner).put("report", report).toString()
+        if (encoded != lastReportJson) {
+            val editor = reportPrefs.edit().putString(id, encoded)
+            // Keep recent reports on the watch for phone refresh; phone history is independent.
+            val older = reportPrefs.all.filterKeys { it != id }.entries.sortedByDescending { entry ->
+                runCatching { org.json.JSONObject(entry.value as String).getJSONObject("report").getLong("endedAt") }.getOrDefault(0L)
+            }
+            older.drop(99).forEach { editor.remove(it.key) }
+            if (editor.commit()) lastReportJson = encoded
+        }
+        report
+    }
+
+    private fun receiveSessionReport(node: String, message: String) {
+        commandHandler.post {
+            if (!authorized(node)) return@post
+            val request = runCatching { org.json.JSONObject(message) }.getOrNull() ?: return@post
+            val requestId = request.optString("id")
+            val id = request.optString("session")
+            if (runCatching { UUID.fromString(requestId); UUID.fromString(id) }.isFailure) return@post
+            if (id == reportSession) persistSessionReport()
+            val stored = runCatching { org.json.JSONObject(reportPrefs.getString(id, null) ?: "") }.getOrNull()
+            val response = org.json.JSONObject().put("id", requestId)
+            if (stored?.optString("owner") == node) response.put("report", stored.optJSONObject("report"))
+            Wearable.getMessageClient(context).sendMessage(node, "/pemesa/session-report-v1", response.toString().toByteArray(Charsets.UTF_8))
+        }
+    }
 
     private val devicePrefs = context.getSharedPreferences("pemesa_watch_identity", Context.MODE_PRIVATE)
     private val watchId: String = devicePrefs.getString("id", null) ?: UUID.randomUUID().toString().also { devicePrefs.edit().putString("id", it).apply() }
@@ -224,6 +278,7 @@ class WearCommunicationManager(
                     }
                 }
 
+                "/pemesa/session-report-v1" -> receiveSessionReport(messageEvent.sourceNodeId, messageStr)
                 "/pemesa/diagnostics-v1" -> receiveDiagnostics(messageEvent.sourceNodeId, messageStr)
                 commandPath -> receiveConfirmedCommand(messageEvent.sourceNodeId, messageStr)
                 MESSAGE_ITEM_RECEIVED_PATH -> Unit // All recording commands require a correlated ACK.
@@ -383,8 +438,9 @@ class WearCommunicationManager(
             val id = envelope.optString("id")
             if (id.length != 36 || runCatching { java.util.UUID.fromString(id) }.isFailure) return@post
             val payload = envelope.optString("payload")
-            fun reply(result: String) {
+            fun reply(result: String, report: org.json.JSONObject? = null) {
                 val response = org.json.JSONObject().put("id", id).put("result", result)
+                if (report != null) response.put("report", report)
                 Wearable.getMessageClient(context).sendMessage(node, commandAckPath,
                     response.toString().toByteArray(StandardCharsets.UTF_8))
                     .addOnFailureListener { Log.w(TAG, "Command acknowledgement failed") }
@@ -397,7 +453,11 @@ class WearCommunicationManager(
                         sensorListener != null, sensorThread != null, startJob?.isCompleted == false,
                         pendingSamples.size, pendingWearable.size)
                 }
-                reply(if (stopped) "OK" else "UNKNOWN")
+                val report = if (stopped && reportOwner == node && reportEnd > 0L) {
+                    reportVerified = true
+                    persistSessionReport()
+                } else null
+                reply(if (stopped) "OK" else "UNKNOWN", report)
                 return@post
             }
             val config = envelope.optJSONObject("configuration")
@@ -427,6 +487,8 @@ class WearCommunicationManager(
                             reply("REJECTED")
                             return@launch
                         }
+                        // Finish persisting the prior session before resetting its counters.
+                        persistSessionReport()
                         enabledSensors = keys
                         samplingPeriodMs = 1000L / hz
                         pendingSamples = SampleBatch(batchSizeFor(hz, interval))
@@ -820,6 +882,15 @@ class WearCommunicationManager(
                 throw error
             }
 
+            transmit.resetSessionCounts()
+            reportSession = sessionId
+            reportOwner = devicePrefs.getString("owner", null)
+            reportVerified = false
+            reportDuration = 0L
+            reportEnd = 0L
+            reportBatteryStart = batteryPercent()
+            reportBatteryEnd = -1
+            lastReportJson = ""
             sensorTimer = fixedRateTimer("sensorTimer", true, 100, samplingPeriodMs) {
                 synchronized(recordingLock) {
                     if (generation == recordingGeneration && !stop && !paused) {
@@ -868,6 +939,11 @@ class WearCommunicationManager(
     private fun stopRecording() {
         synchronized(recordingLock) {
             if (!stop && segmentEnd == 0L) segmentEnd = android.os.SystemClock.elapsedRealtime()
+            if (!stop && reportSession != null && reportEnd == 0L) {
+                reportDuration = (android.os.SystemClock.elapsedRealtime() - sessionElapsed).coerceAtLeast(0L)
+                reportEnd = sessionEpoch + reportDuration
+                reportBatteryEnd = batteryPercent()
+            }
             stop = true; paused = false
             recordingGeneration++
             sensorTimer?.cancel(); sensorTimer = null

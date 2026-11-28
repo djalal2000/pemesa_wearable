@@ -419,6 +419,18 @@ class ValidationActivity : AppCompatActivity() {
                             return@launch
                         }
                         if (message == "Action: Stop" || message == "Action: Refresh") {
+                            if (message == "Action: Stop") {
+                                val node = communicator.lastNodeId
+                                val report = communicator.verifiedStopReport
+                                if (node != null && report != null) {
+                                    val saved = withContext(Dispatchers.IO) {
+                                        SessionHistory(this@ValidationActivity).save(node, report)
+                                    }
+                                    if (!saved) commandNotice("Session report could not be saved.", "Le bilan de collecte n’a pas pu être enregistré.")
+                                } else {
+                                    commandNotice("Stop verified, but session report unavailable.", "Arrêt vérifié, mais bilan de collecte indisponible.")
+                                }
+                            }
                             communicator.lastNodeId?.let { WatchRegistry(this@ValidationActivity).release(it) }
                             commandUncertain = false
                             binding.TirednessSeekBar.isEnabled = true

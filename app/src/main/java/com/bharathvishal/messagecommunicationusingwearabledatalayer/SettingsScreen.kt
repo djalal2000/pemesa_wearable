@@ -162,7 +162,7 @@ internal fun SettingsScreen(language: String, onBack: () -> Unit, onLanguageClic
                         icon = Icons.Filled.Notifications, onClick = { selectedCode = "alerts" })
                     SettingsRow(title = "Diagnostics", subtitle = ui("Test and troubleshoot", "Tester et résoudre les problèmes"),
                         icon = Icons.Filled.Build, onClick = { selectedCode = "diagnostics" })
-                    SettingsRow(title = ui("History & cache", "Historique et cache"), subtitle = ui("Clear saved suggestions or temporary files", "Effacer les suggestions ou fichiers temporaires"),
+                    SettingsRow(title = ui("History & cache", "Historique et cache"), subtitle = ui("Session reports, saved suggestions and cache", "Bilans de collecte, suggestions et cache"),
                         icon = Icons.Filled.Storage, onClick = { selectedCode = "storage" })
                 } else if (code == "professions") {
                     SectionHeading(ui("Choose a profession", "Choisir un métier"))

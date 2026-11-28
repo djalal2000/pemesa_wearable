@@ -161,12 +161,17 @@ class WearableCommunicator(
     private val commandAckPath = "/pemesa/command-ack-v1"
     private data class PendingCommand(
         val nodeId: String,
-        val result: kotlinx.coroutines.CompletableDeferred<String>
+        val result: kotlinx.coroutines.CompletableDeferred<String>,
+        val reportExpected: Boolean
     )
+
+    internal var verifiedStopReport: org.json.JSONObject? = null
+        private set
     private val pendingCommands = java.util.concurrent.ConcurrentHashMap<String, PendingCommand>()
 
     /** Wait for execution on the watch, not merely successful transport submission. */
     suspend fun sendConfirmedCommand(message: String, configuration: org.json.JSONObject? = null): String {
+        verifiedStopReport = null
         val node = lastNodeId?.takeIf { it == registry.target } ?: return "NO_CONNECTION"
         val result = exchangeCommand(node, message, configuration)
         if (message != "Action: Stop" && message != "Action: Refresh") return result
@@ -186,7 +191,7 @@ class WearableCommunicator(
 
     private suspend fun exchangeCommand(node: String, message: String, configuration: org.json.JSONObject?): String {
         val id = java.util.UUID.randomUUID().toString()
-        val pending = PendingCommand(node, kotlinx.coroutines.CompletableDeferred())
+        val pending = PendingCommand(node, kotlinx.coroutines.CompletableDeferred(), message == "Action: StopStatus")
         pendingCommands[id] = pending
         try {
             val envelope = org.json.JSONObject().put("id", id).put("payload", message)
@@ -214,7 +219,10 @@ class WearableCommunicator(
             val ack = org.json.JSONObject(message)
             val pending = pendingCommands[ack.getString("id")] ?: return
             val result = ack.getString("result")
-            if (validCommandAck(pending.nodeId, event.sourceNodeId, result)) pending.result.complete(result)
+            if (validCommandAck(pending.nodeId, event.sourceNodeId, result)) {
+                if (pending.reportExpected && result == "OK") verifiedStopReport = ack.optJSONObject("report")
+                pending.result.complete(result)
+            }
         } catch (error: Exception) {
             HealthJournal.add(HealthCode.INTERNAL_ERROR)
             Log.w("WearableComm", "Invalid command acknowledgement", error)

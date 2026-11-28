@@ -42,6 +42,8 @@ internal fun StorageSettings(language: String) {
     var action by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
+    SessionHistoryPanel(language)
+    HorizontalDivider()
     Text(t("Manage local history and temporary files on this phone. Active settings, watch association and measurement data are not removed.",
         "Gérez l’historique local et les fichiers temporaires de ce téléphone. Les réglages actifs, l’association de la montre et les mesures ne sont pas supprimés."))
     OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { action = "history" }) {
