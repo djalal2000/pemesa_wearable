@@ -11,6 +11,14 @@ import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
+internal data class PhoneConfigurationView(
+    val result: String = "UNVERIFIED", val watchName: String = "", val version: String = "",
+    val hz: Int = 0, val interval: Int = 0, val sensors: Set<String> = emptySet(),
+    val custom: Boolean = false, val url: String = "", val org: String = "",
+    val activity: String = "", val wearable: String = "", val tokenConfigured: Boolean = false,
+    val checkedAt: Long = 0L
+)
+
 internal class ConfigSnapshot(val version: String, val hash: String, val payload: String) {
     fun startEnvelope(session: String): JSONObject = JSONObject().put("session", session)
         .put("version", version).put("hash", hash)

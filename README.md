@@ -136,7 +136,7 @@ The watch sends measurements directly to InfluxDB over HTTPS.
 
 ### InfluxDB Configuration
 
-In **Settings > InfluxDB**, enter the HTTPS server URL, organization, activity bucket, wearable bucket, and API write token. Save the configuration, confirm synchronization with the watch, and select **Test saved connection** before starting a recording.
+In **Settings > InfluxDB**, enter the HTTPS server URL, organization, activity bucket, wearable bucket, and API write token. Select **Save and confirm on watch**. The button turns green once the watch confirms the configuration. To check server access before recording, open **Settings > Diagnostics > Analyze application**.
 
 | Default bucket | Measurements |
 | --- | --- |
