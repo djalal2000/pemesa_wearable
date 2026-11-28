@@ -112,7 +112,13 @@ internal fun SmartwatchSettings(language: String) {
                     Column(Modifier.weight(1f)) {
                         Text(watch.name, style = MaterialTheme.typography.titleMedium)
                         Text(t("Connected", "Connectée"), color = androidx.compose.ui.graphics.Color(0xFF287A42))
-                        if (battery in 0..100) Text("🔋 $battery%")
+                        Text(t("Watch battery", "Batterie de la montre") +
+                            if (battery in 0..100) ": $battery%" else t(": unavailable", " : indisponible"),
+                            style = MaterialTheme.typography.bodyMedium)
+                        if (battery in 0..100) {
+                            LinearProgressIndicator(progress = { battery / 100f }, modifier = Modifier.fillMaxWidth(),
+                                color = if (battery <= 15) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color(0xFF287A42))
+                        }
                     }
                 }
                 if (selected == watch.node && watch.ready) Text(t("Selected for recording", "Sélectionnée pour la collecte"), color = MaterialTheme.colorScheme.primary)

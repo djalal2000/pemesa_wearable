@@ -4,6 +4,7 @@ import java.security.MessageDigest
 import java.util.UUID
 
 internal const val CONFIG_PATH = "/pemesa/config-v1"
+internal const val CONFIG_PROTOCOL_REVISION = 2
 internal fun configDigest(payload: String): String = MessageDigest.getInstance("SHA-256")
     .digest(payload.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
 internal fun validConfigVersion(version: String): Boolean =

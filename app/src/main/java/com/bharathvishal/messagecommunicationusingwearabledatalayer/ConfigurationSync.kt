@@ -23,7 +23,11 @@ internal class ConfigSnapshot(val version: String, val hash: String, val payload
     fun startEnvelope(session: String): JSONObject = JSONObject().put("session", session)
         .put("version", version).put("hash", hash)
 }
-internal enum class ConfigSyncResult { CONFIRMED, OFFLINE, BUSY, ERROR, CHANGED }
+internal enum class ConfigSyncResult {
+    CONFIRMED, OFFLINE, NO_SELECTED_WATCH, NO_SERVER, PHONE_CONFIG_ERROR, BUSY,
+    TIMEOUT, WATCH_VERSION, INVALID_PAYLOAD, INVALID_DIGEST, STORAGE_ERROR,
+    CONFLICT, ACK_MISMATCH, PHONE_STORAGE_ERROR, CHANGED
+}
 
 /** Synchronizes the phone configuration with the selected watch. */
 internal object ConfigurationSync {
@@ -41,9 +45,9 @@ internal object ConfigurationSync {
             }
         }
         try {
-            Tasks.await(client.addListener(listener), 3, TimeUnit.SECONDS)
-            Tasks.await(client.sendMessage(node, CONFIG_PATH, body.toString().toByteArray(Charsets.UTF_8)), 3, TimeUnit.SECONDS)
-            return withTimeoutOrNull(5000L) { result.await() }
+            Tasks.await(client.addListener(listener), 5, TimeUnit.SECONDS)
+            Tasks.await(client.sendMessage(node, CONFIG_PATH, body.toString().toByteArray(Charsets.UTF_8)), 5, TimeUnit.SECONDS)
+            return withTimeoutOrNull(12000L) { result.await() }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { return null }
         finally { result.cancel(); client.removeListener(listener) }
@@ -56,40 +60,73 @@ internal object ConfigurationSync {
                 val registry = WatchRegistry(context)
                 if (registry.pinned != null) return@withLock ConfigSyncResult.BUSY
                 val prefs = CollectionPreferences(context)
-                if (!prefs.clearConfirmation()) return@withLock ConfigSyncResult.ERROR
-                discoverWatches(context)
-                val node = registry.target ?: return@withLock ConfigSyncResult.OFFLINE
+                if (!prefs.serverConfigured) return@withLock ConfigSyncResult.NO_SERVER
+                if (!prefs.clearConfirmation()) return@withLock ConfigSyncResult.PHONE_STORAGE_ERROR
+                val found = discoverWatches(context)
+                if (found.isEmpty()) return@withLock ConfigSyncResult.OFFLINE
+                val node = registry.target ?: return@withLock ConfigSyncResult.NO_SELECTED_WATCH
                 if (registry.pinned != null) return@withLock ConfigSyncResult.BUSY
-                val watch = registry.list().firstOrNull { it.node == node } ?: return@withLock ConfigSyncResult.OFFLINE
-                if (!prefs.serverConfigured) return@withLock ConfigSyncResult.ERROR
-                val snapshot = try { prefs.configuration() } catch (_: Exception) { return@withLock ConfigSyncResult.ERROR }
-                val reachable = try {
-                    Tasks.await(Wearable.getNodeClient(context).connectedNodes, 3, TimeUnit.SECONDS).any { it.id == node }
-                } catch (_: Exception) { false }
-                if (!reachable) return@withLock ConfigSyncResult.OFFLINE
-                val status = exchange(context, node, watch.id, JSONObject().put("action", "status"))
-                    ?: return@withLock ConfigSyncResult.OFFLINE
-                if (status.optString("result") != "OK") return@withLock if (status.optString("result") == "BUSY") ConfigSyncResult.BUSY else ConfigSyncResult.ERROR
-                val oldVersion = status.optString("version")
-                val oldHash = status.optString("hash")
-                if (prefs.version() != snapshot.version || registry.target != node) return@withLock ConfigSyncResult.CHANGED
+                val watch = registry.list().firstOrNull { it.node == node } ?: return@withLock ConfigSyncResult.NO_SELECTED_WATCH
+                val protocol = found.firstOrNull { it.node == node }?.info?.optInt("configProtocol", 1) ?: 1
+                val snapshot = try { prefs.configuration() } catch (_: Exception) { return@withLock ConfigSyncResult.PHONE_CONFIG_ERROR }
+                if (snapshot.payload.length > 16384) return@withLock ConfigSyncResult.INVALID_PAYLOAD
+
+                fun unchanged(): Boolean = registry.pinned == null && registry.target == node &&
+                    registry.list().any { it.node == node && it.id == watch.id } &&
+                    prefs.version() == snapshot.version
+
                 fun recordReceipt(): ConfigSyncResult {
-                    if (registry.pinned != null || registry.target != node ||
-                        registry.list().none { it.node == node && it.id == watch.id } ||
-                        prefs.version() != snapshot.version) return ConfigSyncResult.CHANGED
+                    if (!unchanged()) return ConfigSyncResult.CHANGED
                     return if (prefs.recordConfirmation(watch.id, snapshot.version)) ConfigSyncResult.CONFIRMED
-                    else ConfigSyncResult.ERROR
+                    else ConfigSyncResult.PHONE_STORAGE_ERROR
                 }
-                if (configMatches(snapshot.version, snapshot.hash, oldVersion, oldHash)) return@withLock recordReceipt()
-                if (registry.pinned != null) return@withLock ConfigSyncResult.BUSY
-                val reply = exchange(context, node, watch.id, JSONObject().put("action", "save")
-                    .put("version", snapshot.version).put("hash", snapshot.hash).put("payload", snapshot.payload)
-                    .put("expectedVersion", oldVersion).put("expectedHash", oldHash))
-                    ?: return@withLock ConfigSyncResult.OFFLINE
-                if (reply.optString("result") == "BUSY") return@withLock ConfigSyncResult.BUSY
-                if (reply.optString("result") != "OK" ||
-                    !configMatches(snapshot.version, snapshot.hash, reply.optString("version"), reply.optString("hash"))) return@withLock ConfigSyncResult.ERROR
-                recordReceipt()
+
+                fun failure(reply: JSONObject): ConfigSyncResult = when (reply.optString("result")) {
+                    "BUSY" -> ConfigSyncResult.BUSY
+                    "INVALID_PAYLOAD" -> ConfigSyncResult.INVALID_PAYLOAD
+                    "INVALID_DIGEST" -> ConfigSyncResult.INVALID_DIGEST
+                    "STORAGE_ERROR" -> ConfigSyncResult.STORAGE_ERROR
+                    "CONFLICT" -> ConfigSyncResult.CONFLICT
+                    "REJECTED" -> if (protocol < CONFIG_PROTOCOL_REVISION) ConfigSyncResult.WATCH_VERSION else ConfigSyncResult.INVALID_PAYLOAD
+                    else -> ConfigSyncResult.ACK_MISMATCH
+                }
+
+                var last = ConfigSyncResult.TIMEOUT
+                // Only within this explicit Save: repeat once with fresh status if the reply was lost,
+                // the watch was temporarily busy, or the previous revision changed.
+                repeat(2) { attempt ->
+                    if (!unchanged()) return@withLock ConfigSyncResult.CHANGED
+                    if (attempt > 0) delay(500L)
+                    val status = exchange(context, node, watch.id, JSONObject().put("action", "status"))
+                    if (status == null) {
+                        last = ConfigSyncResult.TIMEOUT
+                        return@repeat
+                    }
+                    if (status.optString("result") != "OK") {
+                        last = failure(status)
+                        if (last != ConfigSyncResult.BUSY && last != ConfigSyncResult.CONFLICT) return@withLock last
+                        return@repeat
+                    }
+                    val oldVersion = status.optString("version")
+                    val oldHash = status.optString("hash")
+                    if (!unchanged()) return@withLock ConfigSyncResult.CHANGED
+                    if (configMatches(snapshot.version, snapshot.hash, oldVersion, oldHash)) return@withLock recordReceipt()
+                    val reply = exchange(context, node, watch.id, JSONObject().put("action", "save")
+                        .put("version", snapshot.version).put("hash", snapshot.hash).put("payload", snapshot.payload)
+                        .put("expectedVersion", oldVersion).put("expectedHash", oldHash))
+                    if (reply == null) {
+                        last = ConfigSyncResult.TIMEOUT
+                        return@repeat
+                    }
+                    if (reply.optString("result") == "OK") {
+                        if (!configMatches(snapshot.version, snapshot.hash, reply.optString("version"), reply.optString("hash")))
+                            return@withLock ConfigSyncResult.ACK_MISMATCH
+                        return@withLock recordReceipt()
+                    }
+                    last = failure(reply)
+                    if (last != ConfigSyncResult.BUSY && last != ConfigSyncResult.CONFLICT) return@withLock last
+                }
+                last
             }
         }
 
@@ -135,7 +172,17 @@ internal object ConfigurationSync {
         ConfigSyncResult.CONFIRMED -> if (french) "Enregistré et confirmé par la montre." else "Saved and confirmed by the watch."
         ConfigSyncResult.OFFLINE -> if (french) "Enregistré sur le téléphone. Synchronisation en attente de la montre." else "Saved on phone. Waiting for the watch."
         ConfigSyncResult.BUSY -> if (french) "Enregistré. Synchronisation en attente de la fin de la collecte." else "Saved. Waiting for the watch to be idle."
-        ConfigSyncResult.ERROR -> if (french) "Enregistré sur le téléphone. Synchronisation non confirmée." else "Saved on phone. Synchronization not confirmed."
+        ConfigSyncResult.NO_SELECTED_WATCH -> if (french) "Aucune montre PEMESA sélectionnée. Ouvrez PEMESA sur la montre et choisissez-la dans Gestion des montres." else "No PEMESA watch selected. Open PEMESA on the watch and select it in Smartwatch management."
+        ConfigSyncResult.NO_SERVER -> if (french) "Configurez d’abord InfluxDB et son jeton API." else "Configure InfluxDB and its API token first."
+        ConfigSyncResult.PHONE_CONFIG_ERROR -> if (french) "Impossible de lire les réglages du téléphone. Ressaisissez le jeton API et vérifiez les paramètres." else "Cannot read phone settings. Re-enter the API token and check settings."
+        ConfigSyncResult.TIMEOUT -> if (french) "La montre ne répond pas. Ouvrez PEMESA et réessayez Save." else "No reply from the watch. Open PEMESA and retry Save."
+        ConfigSyncResult.WATCH_VERSION -> if (french) "La montre a refusé les réglages. Installez les deux APK de la même compilation." else "The watch rejected settings. Install both APKs from the same build."
+        ConfigSyncResult.INVALID_PAYLOAD -> if (french) "La montre refuse le contenu des réglages. Vérifiez InfluxDB, les capteurs et l’acquisition." else "The watch rejected the settings content. Check InfluxDB, sensors and acquisition."
+        ConfigSyncResult.INVALID_DIGEST -> if (french) "Erreur d’intégrité de la configuration. Réessayez Save avec les deux APK à jour." else "Configuration integrity error. Retry Save with both APKs updated."
+        ConfigSyncResult.STORAGE_ERROR -> if (french) "La montre ne parvient pas à enregistrer ou relire les réglages chiffrés." else "The watch could not save or read back the encrypted settings."
+        ConfigSyncResult.CONFLICT -> if (french) "La version des réglages a changé sur la montre. Réessayez Save." else "Watch settings changed during synchronization. Retry Save."
+        ConfigSyncResult.ACK_MISMATCH -> if (french) "Confirmation incohérente reçue de la montre. Réessayez Save." else "Mismatched confirmation received from the watch. Retry Save."
+        ConfigSyncResult.PHONE_STORAGE_ERROR -> if (french) "Impossible d’enregistrer la confirmation sur le téléphone." else "Could not store confirmation on the phone."
         ConfigSyncResult.CHANGED -> if (french) "Configuration modifiée. Nouvelle synchronisation nécessaire." else "Configuration changed. Synchronization required."
     }
 }

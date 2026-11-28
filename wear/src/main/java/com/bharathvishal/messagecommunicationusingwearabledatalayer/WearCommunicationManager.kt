@@ -316,6 +316,7 @@ class WearCommunicationManager(
                 val battery = context.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
                 val reply = org.json.JSONObject().put("id", id).put("watchId", watchId)
                     .put("associated", authorized(node))
+                    .put("configProtocol", CONFIG_PROTOCOL_REVISION)
                     .put("battery", battery?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1)
                 Wearable.getMessageClient(context).sendMessage(node, "/pemesa/device-v1", reply.toString().toByteArray(Charsets.UTF_8))
             }
@@ -324,17 +325,20 @@ class WearCommunicationManager(
 
     private fun receiveConfiguration(node: String, message: String) {
         commandHandler.post {
-            if (shuttingDown || !authorized(node) || message.length > 32768) return@post
+            if (shuttingDown || !authorized(node)) return@post
             val request = runCatching { org.json.JSONObject(message) }.getOrNull() ?: return@post
             val id = request.optString("id")
             if (!validConfigVersion(id)) return@post
             fun reply(result: String, value: StoredConfiguration? = null) {
                 val response = org.json.JSONObject().put("id", id).put("watchId", watchId).put("result", result)
                     .put("version", value?.version ?: "").put("hash", value?.hash ?: "")
+                    .put("configProtocol", CONFIG_PROTOCOL_REVISION)
                 Wearable.getMessageClient(context).sendMessage(node, CONFIG_PATH, response.toString().toByteArray(Charsets.UTF_8))
+                    .addOnFailureListener { Log.w(TAG, "Configuration reply delivery failed") }
             }
+            if (message.length > 32768) { reply("INVALID_PAYLOAD"); return@post }
             val action = request.optString("action")
-            if (action != "status" && action != "save") return@post
+            if (action != "status" && action != "save") { reply("INVALID_PAYLOAD"); return@post }
             if (configJob?.isActive == true || startJob?.isActive == true ||
                 (action == "save" && sensorTimer != null)) { reply("BUSY"); return@post }
             configJob = controlScope.launch {
@@ -344,20 +348,25 @@ class WearCommunicationManager(
                     val version = request.optString("version")
                     val hash = request.optString("hash")
                     val payload = request.optString("payload")
-                    if (!validConfigVersion(version) || !validConfigDigest(hash) ||
-                        configDigest(payload) != hash || !validConfigPayload(payload)) {
-                        reply("REJECTED"); return@launch
+                    if (!validConfigVersion(version) || !validConfigDigest(hash) || configDigest(payload) != hash) {
+                        reply("INVALID_DIGEST"); return@launch
+                    }
+                    if (!validConfigPayload(payload)) {
+                        reply("INVALID_PAYLOAD"); return@launch
                     }
                     if (existing != null && configMatches(version, hash, existing.version, existing.hash)) {
                         reply("OK", existing); return@launch
                     }
                     if (!canReplaceConfig(request.optString("expectedVersion"), request.optString("expectedHash"),
-                            existing?.version ?: "", existing?.hash ?: "")) { reply("REJECTED"); return@launch }
+                            existing?.version ?: "", existing?.hash ?: "")) { reply("CONFLICT"); return@launch }
                     val value = StoredConfiguration(version, hash, payload)
                     if (withContext(Dispatchers.IO) { configurationStore.save(node, value) }) reply("OK", value)
-                    else reply("REJECTED")
+                    else reply("STORAGE_ERROR")
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { reply("REJECTED") }
+                catch (error: Exception) {
+                    Log.w(TAG, "Configuration operation failed: " + error.javaClass.simpleName)
+                    reply("STORAGE_ERROR")
+                }
             }
         }
     }

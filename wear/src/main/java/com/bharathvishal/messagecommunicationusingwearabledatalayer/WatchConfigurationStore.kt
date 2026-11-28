@@ -67,5 +67,8 @@ internal class WatchConfigurationStore(context: Context) {
         if (!prefs.edit().putString("encrypted", encoded).commit()) return false
         val verified = load(owner) ?: return false
         configMatches(value.version, value.hash, verified.version, verified.hash)
+    }.onFailure { error ->
+        // Never log the configuration, token, or exception message.
+        android.util.Log.w("WatchConfigurationStore", "Secure save failed: " + error.javaClass.simpleName)
     }.getOrDefault(false)
 }
