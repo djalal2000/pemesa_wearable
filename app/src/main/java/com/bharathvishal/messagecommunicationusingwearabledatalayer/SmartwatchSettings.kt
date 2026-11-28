@@ -113,13 +113,15 @@ internal fun SmartwatchSettings(language: String) {
                     Icon(painterResource(R.drawable.ic_pemesa_round_watch), null, tint = androidx.compose.ui.graphics.Color.Unspecified, modifier = Modifier.size(48.dp))
                     Column(Modifier.weight(1f)) {
                         Text(watch.name, style = MaterialTheme.typography.titleMedium)
-                        Text(t("Connected", "Connectée"), color = androidx.compose.ui.graphics.Color(0xFF287A42))
-                        val batteryValue = (if (battery in 0..100) "$battery%" else "—") +
-                            if (battery in 0..20) " ⚠️" else ""
-                        Text("🔋 $batteryValue", style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.semantics {
-                                contentDescription = t("Watch battery", "Batterie de la montre") + ": $batteryValue"
-                            })
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(t("Connected", "Connectée"), color = androidx.compose.ui.graphics.Color(0xFF287A42))
+                            val batteryValue = (if (battery in 0..100) "$battery%" else "—") +
+                                if (battery in 0..20) " ⚠️" else ""
+                            Text("🔋 $batteryValue", style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.semantics {
+                                    contentDescription = t("Watch battery", "Batterie de la montre") + ": $batteryValue"
+                                })
+                        }
                     }
                 }
                 if (selected == watch.node && watch.ready) Text(t("Selected for recording", "Sélectionnée pour la collecte"), color = MaterialTheme.colorScheme.primary)
