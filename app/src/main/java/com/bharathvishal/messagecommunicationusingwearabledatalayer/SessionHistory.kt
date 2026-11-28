@@ -1,6 +1,9 @@
 package com.bharathvishal.messagecommunicationusingwearabledatalayer
 
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -35,6 +38,52 @@ internal fun validSessionReport(data: JSONObject): Boolean = runCatching {
     require(listOf("batteryStart", "batteryEnd").all { data.getInt(it) in -1..100 })
     true
 }.getOrDefault(false)
+
+/** Stable machine-readable columns; timestamps are Unix milliseconds (UTC). */
+internal fun sessionReportsCsv(reports: List<SessionReport>): String {
+    val columns = listOf(
+        "session_id" to "session", "watch_id" to "watchId",
+        "started_at_epoch_ms" to "startedAt", "ended_at_epoch_ms" to "endedAt",
+        "total_duration_ms_including_pauses" to "durationMs",
+        "target_hz" to "hz", "timer_samples" to "samples",
+        "activity_records_accepted" to "activityAccepted",
+        "activity_records_unconfirmed" to "activityUnconfirmed",
+        "activity_records_pending" to "activityPending",
+        "wearable_records_accepted" to "wearableAccepted",
+        "wearable_records_unconfirmed" to "wearableUnconfirmed",
+        "wearable_records_pending" to "wearablePending",
+        "pending_batches" to "pendingBatches",
+        "battery_start_percent" to "batteryStart", "battery_end_percent" to "batteryEnd",
+        "stop_verified" to "stopVerified"
+    )
+    fun escaped(value: String): String {
+        // CSV quoting and spreadsheet formula protection.
+        val safe = if (value.firstOrNull() in listOf('=', '+', '-', '@', '\t', '\r', '\n')) "'$value" else value
+        return "\"" + safe.replace("\"", "\"\"") + "\""
+    }
+    return buildString {
+        append(columns.joinToString(",") { it.first })
+        append(",transmission_status\r\n")
+        for (report in reports) {
+            val data = report.data
+            append(columns.joinToString(",") { (_, key) ->
+                when (key) {
+                    "session", "watchId" -> escaped(data.getString(key))
+                    "stopVerified" -> data.getBoolean(key).toString()
+                    "batteryStart", "batteryEnd" -> data.getInt(key).takeIf { it >= 0 }?.toString() ?: ""
+                    else -> data.getLong(key).toString()
+                }
+            })
+            val status = when {
+                report.pending > 0 -> "PENDING"
+                report.unconfirmed > 0 -> "UNCONFIRMED"
+                data.getLong("activityAccepted") + data.getLong("wearableAccepted") == 0L -> "NO_CONFIRMED_WRITES"
+                else -> "ALL_SUBMITTED_WRITES_ACCEPTED"
+            }
+            append(',').append(status).append("\r\n")
+        }
+    }
+}
 
 /** Dedicated local history, not the server suggestion history and never InfluxDB deletion. */
 internal class SessionHistory(context: Context) {
@@ -108,6 +157,45 @@ internal fun SessionHistoryPanel(language: String) {
     var target by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf(setOf<String>()) }
+    // Keep only the selection in saved state; load the actual report from local storage.
+    var exportTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        val selection = exportTarget
+        exportTarget = null
+        if (uri != null && selection != null) {
+            busy = true
+            scope.launch {
+                try {
+                    val ok = withContext(Dispatchers.IO) {
+                        val reports = history.list().filter { selection == "all" || it.id == selection }
+                        if (reports.isEmpty()) false
+                        else runCatching {
+                            val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Cannot open export")
+                            stream.use {
+                                // UTF-8 BOM helps spreadsheet applications recognize the encoding.
+                                it.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+                                it.write(sessionReportsCsv(reports).toByteArray(Charsets.UTF_8))
+                            }
+                        }.isSuccess
+                    }
+                    notice = if (ok) t("CSV saved.", "Fichier CSV enregistré.")
+                    else t("Could not save CSV.", "Impossible d’enregistrer le CSV.")
+                } finally { busy = false }
+            }
+        }
+    }
+
+    fun export(selection: String) {
+        if (busy || exportTarget != null) return
+        exportTarget = selection
+        notice = ""
+        val filename = if (selection == "all") "PEMESA_collectes.csv" else "PEMESA_collecte_$selection.csv"
+        try { exportLauncher.launch(filename) }
+        catch (_: Exception) {
+            exportTarget = null
+            notice = t("File picker unavailable.", "Sélecteur de fichiers indisponible.")
+        }
+    }
 
     suspend fun reload() { items = withContext(Dispatchers.IO) { history.list() } }
     suspend fun refresh() {
@@ -162,6 +250,8 @@ internal fun SessionHistoryPanel(language: String) {
                     }) { Text(if (item.id in expanded) t("Hide details", "Masquer") else t("Details", "Détails")) }
                     TextButton(enabled = !busy, onClick = { target = item.id }) { Text(t("Delete", "Supprimer")) }
                 }
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && exportTarget == null,
+                    onClick = { export(item.id) }) { Text(t("Download CSV", "Télécharger le CSV")) }
                 if (item.id in expanded) {
                     Text(t("Session ID: ", "ID de session : ") + item.id, style = MaterialTheme.typography.bodySmall)
                     Text(t("Target frequency: ", "Fréquence demandée : ") + data.getLong("hz") + " Hz")
@@ -183,6 +273,11 @@ internal fun SessionHistoryPanel(language: String) {
     OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { scope.launch { refresh() } }) {
         Text(t("Refresh reports", "Actualiser les bilans"))
     }
+    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && exportTarget == null && items.isNotEmpty(),
+        onClick = { export("all") }) { Text(t("Download all reports (CSV)", "Télécharger tous les bilans (CSV)")) }
+    Text(t("Exports contain the saved report snapshot, not raw sensor measurements. Refresh pending reports before exporting if possible.",
+        "L’export contient les bilans enregistrés, pas les mesures brutes. Actualisez les bilans en attente avant de télécharger si possible."),
+        style = MaterialTheme.typography.bodySmall)
     TextButton(enabled = !busy && items.isNotEmpty(), onClick = { target = "all" }) {
         Text(t("Delete all reports", "Supprimer tous les bilans"))
     }
