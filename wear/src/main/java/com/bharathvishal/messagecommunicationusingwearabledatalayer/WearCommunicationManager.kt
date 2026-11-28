@@ -169,7 +169,7 @@ class WearCommunicationManager(
 
     private fun receiveSessionReport(node: String, message: String) {
         commandHandler.post {
-            if (!authorized(node)) return@post
+            if (shuttingDown || !authorized(node)) return@post
             val request = runCatching { org.json.JSONObject(message) }.getOrNull() ?: return@post
             val requestId = request.optString("id")
             val id = request.optString("session")
@@ -204,7 +204,7 @@ class WearCommunicationManager(
     fun close() {
         thermalMonitor.close()
         commandHandler.removeCallbacksAndMessages(null)
-        HealthJournal.add(HealthCode.STOP_OK)
+        shuttingDown = true
         controlScope.cancel()
         try { stopRecording() } finally { transmit.close() }
     }
@@ -307,7 +307,7 @@ class WearCommunicationManager(
         // from a reachable controller or while collecting or flushing measurements.
         Wearable.getNodeClient(context).connectedNodes.addOnSuccessListener { nodes ->
             commandHandler.post {
-                if (!controlScope.isActive || nodes.none { it.id == node }) return@post
+                if (shuttingDown || !controlScope.isActive || nodes.none { it.id == node }) return@post
                 val owner = devicePrefs.getString("owner", null)
                 if (!authorized(node) && !associationBusy() &&
                     (owner == null || nodes.none { it.id == owner })) {

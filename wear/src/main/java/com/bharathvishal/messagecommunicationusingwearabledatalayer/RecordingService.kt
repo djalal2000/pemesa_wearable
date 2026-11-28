@@ -62,13 +62,13 @@ class RecordingService : Service() {
                 lastNotification = state.message
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(state.message))
             }
-            if (!clientBound && !state.needsProtection && !manager.hasControlWork()) {
+            if (!clientBound && manager.quitBlockReason() == null) {
                 val now = SystemClock.elapsedRealtime()
                 if (idleSince == 0L) idleSince = now
                 if (now - idleSince >= 15000L) {
-                    // No automatic session restart after process death.
-                    stopSelf()
-                    return
+                    // Apply the same command gate as explicit Quit so a queued Start
+                    // cannot race service shutdown.
+                    if (quitIfIdle() == null) return
                 }
             } else idleSince = 0L
             handler.postDelayed(this, 1000L)

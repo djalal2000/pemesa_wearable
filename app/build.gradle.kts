@@ -84,7 +84,7 @@ android {
 }
 
 dependencies {
-    implementation(libs.androidx.compose.material)
+    implementation(libs.androidx.compose.material2)
 
     implementation(libs.androidx.appcompat)
     implementation(libs.jetbrains.kotlinx.couroutine)
