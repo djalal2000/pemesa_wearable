@@ -2,6 +2,7 @@ package com.bharathvishal.messagecommunicationusingwearabledatalayer
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
@@ -35,7 +36,10 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.Wearable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -43,21 +47,67 @@ class MainActivity : ComponentActivity() {
 
     private var currentLanguage by mutableStateOf(AppLanguage.ENGLISH)
     private var configurationMonitor: kotlinx.coroutines.Job? = null
+    private var watchConnected by mutableStateOf(false)
+    private var configurationConfirmed by mutableStateOf(false)
+    private val statusRefresh = Channel<Unit>(Channel.CONFLATED)
+    private val collectionStatusPrefs by lazy { getSharedPreferences("pemesa_collection_v2", MODE_PRIVATE) }
+    private val watchStatusPrefs by lazy { getSharedPreferences("pemesa_watches_v1", MODE_PRIVATE) }
+    private val statusListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key in setOf("config_version", "selected", "pinned")) {
+            // A new revision or target invalidates the previous confirmation immediately.
+            configurationConfirmed = false
+            statusRefresh.trySend(Unit)
+        }
+    }
 
     override fun onResume() {
         super.onResume()
         configurationMonitor?.cancel()
+        watchConnected = false
+        configurationConfirmed = false
+        collectionStatusPrefs.registerOnSharedPreferenceChangeListener(statusListener)
+        watchStatusPrefs.registerOnSharedPreferenceChangeListener(statusListener)
         configurationMonitor = lifecycleScope.launch {
+            val context = this@MainActivity
+            val registry = WatchRegistry(context)
+            val prefs = CollectionPreferences(context)
             while (true) {
-                // Transfer configuration only when revisions differ.
-                if (WatchRegistry(this@MainActivity).pinned == null)
-                    ConfigurationSync.synchronize(this@MainActivity)
-                kotlinx.coroutines.delay(15000L)
+                try {
+                    val found = discoverWatches(context)
+                    watchConnected = found.any { it.ready }
+                    val node = registry.target
+                    val watchId = found.firstOrNull { it.ready && it.node == node }?.info?.optString("watchId")
+                    if (node == null || watchId.isNullOrBlank() || !prefs.serverConfigured || registry.pinned != null) {
+                        configurationConfirmed = false
+                    } else {
+                        val version = withContext(Dispatchers.IO) { prefs.version() }
+                        // Keep existing automatic synchronization, with one discovery per cycle.
+                        val result = ConfigurationSync.synchronize(context, requestedNode = node)
+                        val unchanged = withContext(Dispatchers.IO) {
+                            prefs.serverConfigured && prefs.version() == version &&
+                                registry.target == node && registry.pinned == null &&
+                                registry.list().any { it.node == node && it.id == watchId }
+                        }
+                        configurationConfirmed = unchanged && result == ConfigSyncResult.CONFIRMED
+                        if (result == ConfigSyncResult.OFFLINE) {
+                            // Do not show the selected watch as connected after a failed exchange.
+                            watchConnected = found.any { it.ready && it.node != node }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    watchConnected = false
+                    configurationConfirmed = false
+                }
+                withTimeoutOrNull(10000L) { statusRefresh.receive() }
             }
         }
     }
 
     override fun onPause() {
+        collectionStatusPrefs.unregisterOnSharedPreferenceChangeListener(statusListener)
+        watchStatusPrefs.unregisterOnSharedPreferenceChangeListener(statusListener)
         configurationMonitor?.cancel()
         configurationMonitor = null
         super.onPause()
@@ -90,8 +140,8 @@ class MainActivity : ComponentActivity() {
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     var showLangDialog by remember { mutableStateOf(false) }
-                    var showSettings by rememberSaveable { mutableStateOf(!CollectionPreferences(this).serverConfigured) }
-                    var settingsPage by rememberSaveable { mutableStateOf<String?>(if (CollectionPreferences(this).serverConfigured) null else "server") }
+                    var showSettings by rememberSaveable { mutableStateOf(false) }
+                    var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
                     val homeState = rememberSaveableStateHolder()
 
                     if (showLangDialog) {
@@ -111,16 +161,21 @@ class MainActivity : ComponentActivity() {
                         SettingsScreen(
                             language = currentLanguage,
                             onBack = { showSettings = false },
-                            onLanguageClick = { showLangDialog = true }, initialPage = settingsPage
+                            onLanguageClick = { showLangDialog = true }, initialPage = settingsPage,
+                            watchConnected = watchConnected, configurationConfirmed = configurationConfirmed
                         )
                     } else {
                         homeState.SaveableStateProvider("home") {
                             MainPage(
                                 language = currentLanguage,
+                                watchConnected = watchConnected, configurationConfirmed = configurationConfirmed,
                                 onMenuItemClick = { item ->
                                     when (item) {
                                         "Exit" -> finish()
                                         "Smartwatch" -> { settingsPage = "watches"; showSettings = true }
+                                        "InfluxDB" -> { settingsPage = "server"; showSettings = true }
+                                        "Sensors" -> { settingsPage = "sensors"; showSettings = true }
+                                        "Acquisition" -> { settingsPage = "acquisition"; showSettings = true }
                                         "Settings" -> { settingsPage = null; showSettings = true }
                                         "About" -> showAboutDialog()
                                     }
@@ -236,7 +291,8 @@ fun LanguageDialog(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.ENGLISH) {
+fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.ENGLISH,
+             watchConnected: Boolean = false, configurationConfirmed: Boolean = false) {
     fun tr(text: String) = AppLanguage.translate(language, text)
     var id by rememberSaveable { mutableStateOf("") }
     var professionFull by rememberSaveable { mutableStateOf("") }
@@ -279,7 +335,7 @@ fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.E
             verticalArrangement = Arrangement.Top,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            SimpleTopAppBar(onMenuItemClick, language)
+            SimpleTopAppBar(onMenuItemClick, language, watchConnected, configurationConfirmed)
 
             Spacer(modifier = Modifier.weight(1f))
 
@@ -409,7 +465,8 @@ fun DropdownField(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.ENGLISH) {
+fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.ENGLISH,
+                    watchConnected: Boolean = false, configurationConfirmed: Boolean = false) {
     fun tr(text: String) = AppLanguage.translate(language, text)
     var expanded by remember { mutableStateOf(false) }
 
@@ -421,11 +478,15 @@ fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLan
                     onClick = { expanded = true },
                     modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(
-                        Icons.Filled.Menu,
-                        contentDescription = "Menu",
-                        modifier = Modifier.size(32.dp)
-                    )
+                    Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Filled.Menu,
+                            contentDescription = "Menu",
+                            modifier = Modifier.size(32.dp)
+                        )
+                        SetupStatusDot(watchConnected && configurationConfirmed, language,
+                            modifier = Modifier.align(Alignment.TopEnd))
+                    }
                 }
 
                 DropdownMenu(
@@ -442,7 +503,26 @@ fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLan
                         leadingIcon = {
                             Icon(painter = painterResource(R.drawable.ic_pemesa_round_watch), contentDescription = tr("Smartwatch"),
                                 modifier = Modifier.size(24.dp), tint = Color.Unspecified)
-                        }
+                        },
+                        trailingIcon = { SetupStatusDot(watchConnected, language, connection = true) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("InfluxDB") },
+                        onClick = { expanded = false; onMenuItemClick("InfluxDB") },
+                        leadingIcon = { Icon(Icons.Filled.Storage, contentDescription = null) },
+                        trailingIcon = { SetupStatusDot(configurationConfirmed, language) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (language == AppLanguage.FRENCH) "Capteurs" else "Sensors") },
+                        onClick = { expanded = false; onMenuItemClick("Sensors") },
+                        leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null) },
+                        trailingIcon = { SetupStatusDot(configurationConfirmed, language) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Acquisition") },
+                        onClick = { expanded = false; onMenuItemClick("Acquisition") },
+                        leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null) },
+                        trailingIcon = { SetupStatusDot(configurationConfirmed, language) }
                     )
                     DropdownMenuItem(
                         text = { Text(tr("Settings")) },
@@ -452,7 +532,8 @@ fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLan
                         },
                         leadingIcon = {
                             Icon(Icons.Filled.Settings, contentDescription = tr("Settings"))
-                        }
+                        },
+                        trailingIcon = { SetupStatusDot(watchConnected && configurationConfirmed, language) }
                     )
                     DropdownMenuItem(
                         text = { Text(tr("About")) },
