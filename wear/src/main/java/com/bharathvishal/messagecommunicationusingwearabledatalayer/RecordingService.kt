@@ -29,6 +29,16 @@ internal data class RecordingServiceState(val active: Boolean, val paused: Boole
     }
 }
 
+internal enum class QuitBlock { ACTIVE, PENDING, CONTROL, VERIFY_STOP }
+
+internal fun quitBlock(state: RecordingServiceState, controlWork: Boolean, awaitingStop: Boolean): QuitBlock? = when {
+    state.active || state.starting || state.paused -> QuitBlock.ACTIVE
+    state.pending > 0L -> QuitBlock.PENDING
+    controlWork -> QuitBlock.CONTROL
+    awaitingStop -> QuitBlock.VERIFY_STOP
+    else -> null
+}
+
 /** Owns the only acquisition manager; the Activity merely observes its display. */
 class RecordingService : Service() {
     inner class LocalBinder : Binder() { val service: RecordingService get() = this@RecordingService }
@@ -124,6 +134,20 @@ class RecordingService : Service() {
     }
 
     internal fun detachDisplay() { observer = null }
+
+    internal fun quitBlockReason(): QuitBlock? = manager.quitBlockReason()
+
+    /** Called on main thread; close the command gate before stopping the service. */
+    internal fun quitIfIdle(): QuitBlock? {
+        val blocked = manager.beginExplicitQuit()
+        if (blocked != null) return blocked
+        foreground = false
+        handler.removeCallbacksAndMessages(null)
+        releaseProtection()
+        stopForeground(true)
+        stopSelf()
+        return null
+    }
 
     private fun notification(message: String): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)

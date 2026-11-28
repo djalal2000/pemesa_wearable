@@ -23,12 +23,36 @@ class MainActivity : AppCompatActivity() {
     private var bound = false
     private var requestedPermissions = false
     private var visible = false
+    private var quitting = false
+    private val quitRefresh = object : Runnable {
+        override fun run() {
+            if (!visible || quitting) return
+            refreshQuitButton()
+            binding.root.postDelayed(this, 1000L)
+        }
+    }
+
+    private fun quitReason(reason: QuitBlock): Int = when (reason) {
+        QuitBlock.ACTIVE -> R.string.quit_active
+        QuitBlock.PENDING -> R.string.quit_pending
+        QuitBlock.CONTROL -> R.string.quit_control
+        QuitBlock.VERIFY_STOP -> R.string.quit_verify
+    }
+
+    private fun refreshQuitButton() {
+        val owner = service
+        val reason = owner?.quitBlockReason()
+        binding.quitPemesaButton.isEnabled = owner != null && reason == null && !quitting
+        binding.quitStatus.text = if (reason != null) getString(quitReason(reason)) else ""
+        binding.quitStatus.visibility = if (reason != null) View.VISIBLE else View.GONE
+    }
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             if (!visible) return
             val owner = (binder as RecordingService.LocalBinder).service
             service = owner
+            refreshQuitButton()
             owner.attachDisplay { text ->
                 binding.deviceconnectionStatusTv.visibility = View.VISIBLE
                 binding.deviceconnectionStatusTv.text = text
@@ -37,6 +61,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onServiceDisconnected(name: ComponentName) {
             service = null
+            refreshQuitButton()
             binding.deviceconnectionStatusTv.text = "PEMESA service disconnected"
         }
     }
@@ -45,6 +70,19 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.quitPemesaButton.setOnClickListener {
+            val owner = service ?: return@setOnClickListener
+            val reason = owner.quitIfIdle()
+            if (reason != null) {
+                Toast.makeText(this, quitReason(reason), Toast.LENGTH_SHORT).show()
+                refreshQuitButton()
+            } else {
+                quitting = true
+                binding.quitPemesaButton.isEnabled = false
+                // onStop unbinds; destruction releases listeners and the wake lock.
+                finishAndRemoveTask()
+            }
+        }
         requestedPermissions = savedInstanceState?.getBoolean("permissionsRequested") ?: false
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -62,6 +100,8 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         visible = true
+        binding.root.removeCallbacks(quitRefresh)
+        binding.root.post(quitRefresh)
     }
 
     override fun onResume() {
@@ -101,6 +141,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         visible = false
+        binding.root.removeCallbacks(quitRefresh)
         service?.detachDisplay()
         service = null
         if (bound) {

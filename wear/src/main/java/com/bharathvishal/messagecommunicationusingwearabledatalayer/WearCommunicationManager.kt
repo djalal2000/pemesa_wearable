@@ -130,6 +130,7 @@ class WearCommunicationManager(
     private var reportSession: String? = null
     private var reportOwner: String? = null
     private var reportVerified = false
+    @Volatile private var shuttingDown = false
     private var reportDuration = 0L
     private var reportEnd = 0L
     private var reportBatteryStart = -1
@@ -228,6 +229,7 @@ class WearCommunicationManager(
     override fun onCapabilityChanged(capabilityInfo: CapabilityInfo) {}
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
+        if (shuttingDown) return
         try {
             val messageStr = String(messageEvent.data, StandardCharsets.UTF_8)
             val path = messageEvent.path
@@ -322,7 +324,7 @@ class WearCommunicationManager(
 
     private fun receiveConfiguration(node: String, message: String) {
         commandHandler.post {
-            if (!authorized(node) || message.length > 32768) return@post
+            if (shuttingDown || !authorized(node) || message.length > 32768) return@post
             val request = runCatching { org.json.JSONObject(message) }.getOrNull() ?: return@post
             val id = request.optString("id")
             if (!validConfigVersion(id)) return@post
@@ -362,6 +364,7 @@ class WearCommunicationManager(
 
     private fun receiveDiagnostics(node: String, message: String) {
         commandHandler.post {
+            if (shuttingDown) return@post
             val request = runCatching { org.json.JSONObject(message) }.getOrNull() ?: return@post
             val id = request.optString("id")
             if (runCatching { UUID.fromString(id) }.isFailure) return@post
@@ -431,6 +434,7 @@ class WearCommunicationManager(
     private fun receiveConfirmedCommand(node: String, message: String) {
         // Serialize control commands on the main thread.
         commandHandler.post {
+            if (shuttingDown) return@post
             val envelope = try { org.json.JSONObject(message) } catch (error: Exception) {
                 Log.w(TAG, "Invalid command envelope", error)
                 return@post
@@ -626,6 +630,17 @@ class WearCommunicationManager(
     }
 
     internal fun hasControlWork(): Boolean = configJob?.isCompleted == false || diagnosticJob?.isCompleted == false
+
+    internal fun quitBlockReason(): QuitBlock? = quitBlock(serviceState(), hasControlWork(),
+        reportSession != null && reportEnd > 0L && !reportVerified)
+
+    /** Main-thread check and gate: a queued Start cannot race a voluntary exit. */
+    internal fun beginExplicitQuit(): QuitBlock? {
+        quitBlockReason()?.let { return it }
+        persistSessionReport()
+        shuttingDown = true
+        return null
+    }
 
     private fun requestSensorUiRefresh() {
         if (!sensorUiScheduled) {
