@@ -1,133 +1,112 @@
 package com.bharathvishal.messagecommunicationusingwearabledatalayer
 
 import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.hardware.Sensor
-import android.hardware.SensorManager
+import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.util.Log
-import android.view.KeyEvent
+import android.os.IBinder
+import android.view.View
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.bharathvishal.messagecommunicationusingwearabledatalayer.databinding.ActivityMainBinding
 
 class MainActivity : AppCompatActivity() {
-
     private lateinit var binding: ActivityMainBinding
-    private lateinit var communicationManager: WearCommunicationManager
+    private var service: RecordingService? = null
+    private var bound = false
+    private var requestedPermissions = false
+    private var visible = false
 
-    private val permissions = arrayOf(
-        Manifest.permission.BODY_SENSORS,
-        Manifest.permission.ACTIVITY_RECOGNITION
-    )
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            if (!visible) return
+            val owner = (binder as RecordingService.LocalBinder).service
+            service = owner
+            owner.attachDisplay { text ->
+                binding.deviceconnectionStatusTv.visibility = View.VISIBLE
+                binding.deviceconnectionStatusTv.text = text
+            }
+        }
 
-    private val permissionRequestCode = 1001
-
-    private var backPressCount = 0
-    private val handler = Handler(Looper.getMainLooper())
-    private val resetBackPressRunnable = Runnable { backPressCount = 0 }
+        override fun onServiceDisconnected(name: ComponentName) {
+            service = null
+            binding.deviceconnectionStatusTv.text = "PEMESA service disconnected"
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-
-        binding.root.keepScreenOn = true
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-
-        communicationManager = WearCommunicationManager(this, binding)
-
-        listAllSensors()
-
-        if (!hasPermissions()) {
-            ActivityCompat.requestPermissions(this, permissions, permissionRequestCode)
-        }
-
+        requestedPermissions = savedInstanceState?.getBoolean("permissionsRequested") ?: false
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                handleBackPress()
+                // Returning to the watch face does not stop the service or the session.
+                moveTaskToBack(true)
             }
         })
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("permissionsRequested", requestedPermissions)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+    }
+
     override fun onResume() {
         super.onResume()
-        communicationManager.registerListeners()
+        val permissions = buildList {
+            add(heartPermission())
+            if (Build.VERSION.SDK_INT >= 29) add(Manifest.permission.ACTIVITY_RECOGNITION)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (!requestedPermissions && permissions.isNotEmpty()) {
+            requestedPermissions = true
+            ActivityCompat.requestPermissions(this, permissions.toTypedArray(), 1001)
+        } else ensureService()
     }
 
-    override fun onPause() {
-        super.onPause()
-        communicationManager.unregisterListeners()
-    }
-
-    override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
-        communicationManager.close()
-        super.onDestroy()
-    }
-
-    private fun hasPermissions(): Boolean {
-        return permissions.all {
-            ActivityCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
-        }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == permissionRequestCode) {
-            if (!hasPermissions()) {
-                finish()
-            }
+        if (requestCode == 1001 && visible && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) ensureService()
+    }
+
+    private fun ensureService() {
+        if (bound || !visible) return
+        if (Build.VERSION.SDK_INT >= 34 && !hasHeartPermission(this) &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
+            binding.deviceconnectionStatusTv.text = "Allow heart rate or physical activity permission in watch settings to enable PEMESA background collection."
+            return
+        }
+        val intent = Intent(this, RecordingService::class.java)
+        try {
+            ContextCompat.startForegroundService(this, intent)
+            bound = bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        } catch (error: Exception) {
+            binding.deviceconnectionStatusTv.text = "Unable to start PEMESA service. Open the app and check permissions."
+            Toast.makeText(this, "PEMESA service unavailable", Toast.LENGTH_LONG).show()
         }
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            handleBackPress()
-            return true
+    override fun onStop() {
+        visible = false
+        service?.detachDisplay()
+        service = null
+        if (bound) {
+            unbindService(connection)
+            bound = false
         }
-        return super.onKeyDown(keyCode, event)
-    }
-
-    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            handleBackPress()
-            return true
-        }
-        return super.onKeyUp(keyCode, event)
-    }
-
-    private fun handleBackPress() {
-        backPressCount++
-        if (backPressCount >= 3) {
-            finish()
-        } else {
-            val remaining = 3 - backPressCount
-            Toast.makeText(
-                this,
-                "Press $remaining more times to exit",
-                Toast.LENGTH_SHORT
-            ).show()
-            handler.removeCallbacks(resetBackPressRunnable)
-            handler.postDelayed(resetBackPressRunnable, 1000)
-        }
-    }
-
-    private fun listAllSensors() {
-        val sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
-        val sensors = sensorManager.getSensorList(Sensor.TYPE_ALL)
-
-        sensors.forEach {
-            Log.d("SensorList", "Sensor: ${it.name}, Type: ${it.type}")
-        }
+        super.onStop()
     }
 }

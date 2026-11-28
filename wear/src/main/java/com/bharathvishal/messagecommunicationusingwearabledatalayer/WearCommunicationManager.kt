@@ -10,9 +10,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.Uri
 import android.util.Log
-import android.view.View
 import androidx.core.content.ContextCompat
-import com.bharathvishal.messagecommunicationusingwearabledatalayer.databinding.ActivityMainBinding
 import com.google.android.gms.wearable.*
 import java.nio.charset.StandardCharsets
 import java.util.*
@@ -21,7 +19,7 @@ import kotlinx.coroutines.*
 
 class WearCommunicationManager(
     private val context: Context,
-    private val binding: ActivityMainBinding
+    private val onDisplayChanged: (String) -> Unit
 ) : DataClient.OnDataChangedListener,
     MessageClient.OnMessageReceivedListener,
     CapabilityClient.OnCapabilityChangedListener {
@@ -153,8 +151,7 @@ class WearCommunicationManager(
         commandHandler.removeCallbacksAndMessages(null)
         HealthJournal.add(HealthCode.STOP_OK)
         controlScope.cancel()
-        stopRecording()
-        transmit.close()
+        try { stopRecording() } finally { transmit.close() }
     }
 
     fun registerListeners() {
@@ -324,7 +321,7 @@ class WearCommunicationManager(
                     val available = org.json.JSONArray()
                     types.forEachIndexed { index, type ->
                         val permission = when (type) {
-                            Sensor.TYPE_HEART_RATE -> ContextCompat.checkSelfPermission(context, Manifest.permission.BODY_SENSORS) == PackageManager.PERMISSION_GRANTED
+                            Sensor.TYPE_HEART_RATE -> hasHeartPermission(context)
                             Sensor.TYPE_STEP_COUNTER -> android.os.Build.VERSION.SDK_INT < 29 ||
                                 ContextCompat.checkSelfPermission(context, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
                             else -> true
@@ -493,8 +490,8 @@ class WearCommunicationManager(
                     .putString("userActivity", userActivity ?: "Unlabeled activity")
                     .putString("Fatigue Level", fatigueLevel ?: "0")
                     .apply()
-                updateUI("📡 Start recording...")
                 startRecording()
+                updateUI("📡 Start recording...")
                 HealthJournal.add(HealthCode.START_OK)
                 // Record the initial fatigue rating.
                 if ("fatigue" in enabledSensors) transmitSensorData(fatigueLevel = fatigueLevel ?: "0")
@@ -553,10 +550,20 @@ class WearCommunicationManager(
     }
 
     private fun updateConnectionStatusUI(connected: Boolean) {
-        binding.deviceconnectionStatusTv.visibility = View.VISIBLE
-        binding.deviceconnectionStatusTv.text =
-            if (connected) "📶 Mobile connected" else "❌ Mobile disconnected"
+        commandHandler.post {
+            if (!stop) updateUI()
+            else onDisplayChanged(if (connected) "📶 Mobile connected" else "❌ Mobile disconnected")
+        }
     }
+
+    /** Main-thread snapshot. A paused session and an unconfirmed cleanup also keep the service alive. */
+    internal fun serviceState(): RecordingServiceState = synchronized(recordingLock) {
+        val active = !stop || sensorTimer != null || sensorListener != null || sensorThread != null
+        RecordingServiceState(active, paused, startJob?.isCompleted == false,
+            transmit.pendingCount() + if (pendingWearable.size > 0 || pendingSamples.size > 0) 1L else 0L)
+    }
+
+    internal fun hasControlWork(): Boolean = configJob?.isCompleted == false || diagnosticJob?.isCompleted == false
 
     private fun requestSensorUiRefresh() {
         if (!sensorUiScheduled) {
@@ -579,7 +586,7 @@ class WearCommunicationManager(
         val steps = readings.second
 
         val displayText = buildString {
-            if (prefix != null) appendLine(prefix)
+            appendLine(prefix ?: when { stop -> "⛔ Recording finished"; paused -> "⏸️ Paused"; else -> "📡 Recording in progress" })
             appendLine("ID: $personID")
             appendLine("Profession: $userProfession")
             appendLine("Activity: $userActivity")
@@ -589,10 +596,7 @@ class WearCommunicationManager(
             appendLine("💡 Light: ${readings.third}")
         }
 
-        binding.deviceconnectionStatusTv.post {
-            binding.deviceconnectionStatusTv.text = displayText
-            binding.deviceconnectionStatusTv.visibility = View.VISIBLE
-        }
+        onDisplayChanged(displayText)
     }
 
     private fun setupSensors(generation: Long) {
@@ -607,9 +611,7 @@ class WearCommunicationManager(
             HealthJournal.add(HealthCode.SENSOR_MISSING, Sensor.TYPE_MAGNETIC_FIELD.toLong())
         stepCounter = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
 
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.BODY_SENSORS)
-            == PackageManager.PERMISSION_GRANTED
-        ) {
+        if (hasHeartPermission(context)) {
             hrate = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE)
         } else {
             hrate = null
