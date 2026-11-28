@@ -9,6 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.*
 import kotlinx.coroutines.*
@@ -112,13 +114,12 @@ internal fun SmartwatchSettings(language: String) {
                     Column(Modifier.weight(1f)) {
                         Text(watch.name, style = MaterialTheme.typography.titleMedium)
                         Text(t("Connected", "Connectée"), color = androidx.compose.ui.graphics.Color(0xFF287A42))
-                        Text(t("Watch battery", "Batterie de la montre") +
-                            if (battery in 0..100) ": $battery%" else t(": unavailable", " : indisponible"),
-                            style = MaterialTheme.typography.bodyMedium)
-                        if (battery in 0..100) {
-                            LinearProgressIndicator(progress = { battery / 100f }, modifier = Modifier.fillMaxWidth(),
-                                color = if (battery <= 15) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color(0xFF287A42))
-                        }
+                        val batteryValue = (if (battery in 0..100) "$battery%" else "—") +
+                            if (battery in 0..20) " ⚠️" else ""
+                        Text("🔋 $batteryValue", style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.semantics {
+                                contentDescription = t("Watch battery", "Batterie de la montre") + ": $batteryValue"
+                            })
                     }
                 }
                 if (selected == watch.node && watch.ready) Text(t("Selected for recording", "Sélectionnée pour la collecte"), color = MaterialTheme.colorScheme.primary)
