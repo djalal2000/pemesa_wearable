@@ -1,5 +1,6 @@
 package com.bharathvishal.messagecommunicationusingwearabledatalayer
 
+import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -52,6 +53,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     var hz by remember { mutableStateOf(prefs.hz) }
     var interval by remember { mutableStateOf(prefs.interval) }
     var sensors by remember { mutableStateOf(prefs.sensors) }
+    val sensorAvailability = remember(context) { SensorAvailabilityState(context) }
     fun defaultToken(url: String, org: String): String =
         if (validServerUrl(url.trim()) && url.trim() == BuildConfig.PEMESA_INFLUX_URL &&
             org.trim().isNotBlank() && org.trim() == BuildConfig.PEMESA_INFLUX_ORG)
@@ -182,22 +184,14 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     ConfigSummaryLine(t("Samples per batch", "Échantillons par lot"), (hz * interval).toString())
     Text(t("Selected signals", "Signaux sélectionnés"), style = MaterialTheme.typography.titleMedium)
     if (editing) {
-        SENSOR_KEYS.forEachIndexed { index, key ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(names[index], modifier = Modifier.weight(1f))
-                Switch(checked = key in sensors, enabled = !busy, onCheckedChange = {
-                    sensors = if (it) sensors + key else sensors - key
-                })
-            }
-        }
-        TextButton(enabled = !busy, onClick = { sensors = SENSOR_KEYS.toSet() }) { Text(t("Enable all", "Tout activer")) }
+        SensorSelectionControls(language, hz, names, sensors, { sensors = it }, sensorAvailability, !busy)
     } else {
         Text(SENSOR_KEYS.mapIndexedNotNull { index, key -> names[index].takeIf { key in sensors } }.joinToString(" · "))
     }
 
     val buttonColor = if (confirmed) Color(0xFF287A42) else Color(0xFFC66A16)
     Button(modifier = Modifier.fillMaxWidth(),
-        enabled = !busy && (if (editing) validDraft else custom && savedToken && !confirmed),
+        enabled = !busy && !sensorAvailability.checking && (if (editing) validDraft else custom && savedToken && !confirmed),
         colors = ButtonDefaults.buttonColors(containerColor = buttonColor, contentColor = Color.White,
             disabledContainerColor = buttonColor, disabledContentColor = Color.White),
         onClick = {
@@ -244,7 +238,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
             reloadDraft(); editing = true; notice = ""
         }) { Text(t("Edit configuration", "Modifier la configuration")) }
     } else if (custom) {
-        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
+        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && !sensorAvailability.checking, onClick = {
             reloadDraft(); editing = false; notice = ""
         }) { Text(t("Cancel changes", "Annuler les modifications")) }
     }
@@ -325,22 +319,12 @@ internal fun SensorSettings(language: String) {
         t("Pressure","Pression"), t("Subjective fatigue","Fatigue subjective"), t("Magnetometer","Magnétomètre"))
     Text(t("Choose signals for the next session. Inertial sampling: ${prefs.hz} Hz.",
         "Choisissez les signaux de la prochaine session. Fréquence inertielle : ${prefs.hz} Hz."))
-    SENSOR_KEYS.forEachIndexed { index, key ->
-        Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
-            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(names[index], style = MaterialTheme.typography.bodyLarge)
-                    Text(if (index < 5 || key == "magnetometer") "${prefs.hz} Hz" else if (key == "fatigue") t("Manual","Manuel") else t("Sensor events","Événements du capteur"),
-                        style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(checked = key in selected, enabled = !busy, onCheckedChange = {
-                    selected = if (it) selected + key else selected - key
-                    notice = ""
-                })
-            }
-        }
-    }
-    Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && validSensorSelection(selected), onClick = {
+    val availability = remember(context) { SensorAvailabilityState(context) }
+    SensorSelectionControls(language, prefs.hz, names, selected, {
+        selected = it
+        notice = ""
+    }, availability, !busy)
+    Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && !availability.checking && validSensorSelection(selected), onClick = {
         busy = true
         val snapshot = selected
         scope.launch {
@@ -349,6 +333,117 @@ internal fun SensorSettings(language: String) {
             busy = false
         }
     }) { Text(t("Save sensors","Enregistrer les capteurs")) }
-    TextButton(enabled = !busy, onClick = { selected = SENSOR_KEYS.toSet(); notice = "" }) { Text(t("Enable all","Tout activer")) }
     if (notice.isNotEmpty()) Text(notice)
+}
+
+/** A sensor capability check is read-only: it neither starts acquisition nor writes to InfluxDB. */
+private class SensorAvailabilityState(private val context: Context) {
+    var checking by mutableStateOf(false)
+    var available by mutableStateOf<Set<String>?>(null)
+        private set
+
+    suspend fun refresh(): Set<String>? {
+        val target = WatchRegistry(context).target
+        available = null
+        if (target == null) return null
+        val report = runDiagnostics(context, journalOnly = true)
+        val result = report.detail
+        val array = result?.optJSONArray("sensors")
+        val verified = if (report.code == "OK" && result != null &&
+            result.optString("error").isBlank() && array != null &&
+            WatchRegistry(context).target == target) {
+            (0 until array.length()).map { array.optString(it) }.filter { it in SENSOR_KEYS }.toSet()
+        } else null
+        available = verified
+        return verified
+    }
+}
+
+@Composable
+private fun SensorSelectionControls(language: String, hz: Int, names: List<String>, selected: Set<String>,
+                                    onChange: (Set<String>) -> Unit, availability: SensorAvailabilityState,
+                                    enabled: Boolean) {
+    fun t(en: String, fr: String) = if (language == AppLanguage.FRENCH) fr else en
+    val scope = rememberCoroutineScope()
+    var warning by remember { mutableStateOf("") }
+    val canEdit = enabled && !availability.checking
+
+    fun checkAndEnable(keys: Set<String>) {
+        if (!canEdit) return
+        val snapshot = selected
+        availability.checking = true
+        warning = ""
+        scope.launch {
+            try {
+                val available = availability.refresh()
+                val allowed = if (available == null) keys else keys.intersect(available + "fatigue")
+                val missing = keys - allowed
+                onChange(snapshot + allowed)
+                warning = when {
+                    available == null -> t("Watch unavailable. Selection saved as a draft; sensor availability is not verified.",
+                        "Montre indisponible. Sélection provisoire : disponibilité des capteurs non vérifiée.")
+                    missing.isNotEmpty() -> t("Not activated (absent or permission missing): ", "Non activés (absents ou autorisation manquante) : ") +
+                        SENSOR_KEYS.mapIndexedNotNull { i, key -> names[i].takeIf { key in missing } }.joinToString(", ")
+                    else -> ""
+                }
+            } finally { availability.checking = false }
+        }
+    }
+
+    LaunchedEffect(availability) {
+        availability.checking = true
+        try { availability.refresh() } finally { availability.checking = false }
+    }
+    if (availability.checking) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text(t("Checking sensors on the watch…", "Vérification des capteurs sur la montre…"), style = MaterialTheme.typography.bodySmall)
+    } else if (availability.available == null) {
+        Text(t("Sensor availability not verified. Connect and open PEMESA on the watch.",
+            "Disponibilité non vérifiée. Connectez la montre et ouvrez PEMESA."),
+            color = Color(0xFF9A5310), style = MaterialTheme.typography.bodySmall)
+    }
+    val available = availability.available
+    SENSOR_KEYS.forEachIndexed { index, key ->
+        val verified = key == "fatigue" || available?.contains(key) == true
+        val unavailable = key != "fatigue" && available != null && key !in available
+        Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
+            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(names[index], style = MaterialTheme.typography.bodyLarge)
+                    Text(if (index < 5 || key == "magnetometer") "$hz Hz" else if (key == "fatigue") t("Manual", "Manuel") else t("Sensor events", "Événements du capteur"),
+                        style = MaterialTheme.typography.bodySmall)
+                    if (key != "fatigue") Text(when {
+                        availability.checking -> t("Checking…", "Vérification…")
+                        unavailable -> t("Unavailable or permission missing", "Indisponible ou autorisation manquante")
+                        verified -> t("Available", "Disponible")
+                        else -> t("Not verified", "Non vérifié")
+                    }, color = when {
+                        unavailable -> MaterialTheme.colorScheme.error
+                        verified && !availability.checking -> Color(0xFF287A42)
+                        else -> Color(0xFF9A5310)
+                    }, style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = key in selected, enabled = canEdit, onCheckedChange = { checked ->
+                    warning = ""
+                    if (!checked) onChange(selected - key)
+                    else if (key == "fatigue") onChange(selected + key)
+                    else checkAndEnable(setOf(key))
+                })
+            }
+        }
+    }
+    if (available != null && (selected - available - "fatigue").isNotEmpty()) {
+        Text(t("Some previously selected sensors are unavailable. Disable them or check watch permissions before recording.",
+            "Certains capteurs déjà sélectionnés sont indisponibles. Désactivez-les ou vérifiez les autorisations de la montre avant la collecte."),
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    }
+    TextButton(enabled = canEdit, onClick = { checkAndEnable(SENSOR_KEYS.toSet()) }) {
+        Text(t("Enable all available", "Activer tous les capteurs disponibles"))
+    }
+    TextButton(enabled = canEdit, onClick = {
+        availability.checking = true
+        warning = ""
+        scope.launch { try { availability.refresh() } finally { availability.checking = false } }
+    }) { Text(t("Recheck sensors", "Revérifier les capteurs")) }
+    if (warning.isNotBlank()) Text(warning, color = Color(0xFF9A5310))
 }

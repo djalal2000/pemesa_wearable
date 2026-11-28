@@ -350,8 +350,8 @@ class ValidationActivity : AppCompatActivity() {
             }
             RecordingCommandGate.Decision.SEND -> Unit
         }
-        if (commandUncertain && message != "Action: Stop" && message != "Action: Refresh") {
-            commandNotice("Watch state unknown. Confirm Stop or Refresh first.", "État de la montre inconnu. Confirmez d’abord Stop ou Actualiser.")
+        if (commandUncertain && message != "Action: Stop") {
+            commandNotice("Watch state unknown. Confirm Stop first.", "État de la montre inconnu. Confirmez d’abord Stop.")
             onFailure()
             return
         }
@@ -445,7 +445,7 @@ class ValidationActivity : AppCompatActivity() {
                         if (message == "Action: Stop" || message == "Action: Refresh")
                             commandNotice("Watch stop not verified. Reconnect and press Stop again.",
                                 "Arrêt de la montre non vérifié. Reconnectez-la et appuyez de nouveau sur Stop.")
-                        else commandNotice("No execution confirmation. Check the watch and use Stop or Refresh.", "Exécution non confirmée. Vérifiez la montre puis utilisez Stop ou Actualiser.")
+                        else commandNotice("No execution confirmation. Check the watch and use Stop.", "Exécution non confirmée. Vérifiez la montre puis utilisez Stop.")
                     }
                 }
             } finally {
@@ -943,30 +943,24 @@ class ValidationActivity : AppCompatActivity() {
         binding.ActivityStatusTextView.text = localized("Current Activity:") + " " + selectedActivityDisplay()
     }
 
+    private var manualRefreshPending = false
+
+    /** Refresh is read-only: never change recording, labels, fatigue or the timer. */
     private fun refreshPage() {
-        if (!wearableDeviceConnected) {
-            lifecycleScope.launch { communicator.checkWearableConnection() }
-            commandNotice("Reconnect, then refresh the watch", "Reconnectez puis actualisez la montre")
-            return
-        }
-        confirmedCommand("Action: Refresh") {
-        selectedActivity = activityLabel(unlabeledIndex)
-        hasSelectedActivity = false
-        updateUnlabeledButton("🛑")
-        updateActivityButtonColor()
-        updateActivityStatusText()
-
-        applyStoppedState(verifiedOnWatch = true)
-        communicator.requestInfluxStatus()
-        confirmedFatigue = 0
-        binding.TirednessSeekBar.progress = 0
-        binding.timerTextView.text = "00:00:00:000"
-
+        if (manualRefreshPending) return
+        manualRefreshPending = true
         lifecycleScope.launch {
-            communicator.checkWearableConnection()
-        }
-
-        Toast.makeText(this, localized("Page refreshed"), Toast.LENGTH_SHORT).show()
+            try {
+                communicator.checkWearableConnection()
+                if (wearableDeviceConnected) {
+                    // Connection callback requests battery and InfluxDB status.
+                    commandNotice("Connection checked. Information refreshed.",
+                        "Connexion vérifiée. Informations actualisées.")
+                } else {
+                    commandNotice("Watch unavailable. Check the connection.",
+                        "Montre indisponible. Vérifiez la connexion.")
+                }
+            } finally { manualRefreshPending = false }
         }
     }
 
