@@ -50,10 +50,6 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     var org by remember { mutableStateOf(if (prefs.custom) prefs.organization else BuildConfig.PEMESA_INFLUX_ORG) }
     var activity by remember { mutableStateOf(prefs.activity) }
     var wearable by remember { mutableStateOf(prefs.wearable) }
-    var hz by remember { mutableStateOf(prefs.hz) }
-    var interval by remember { mutableStateOf(prefs.interval) }
-    var sensors by remember { mutableStateOf(prefs.sensors) }
-    val sensorAvailability = remember(context) { SensorAvailabilityState(context) }
     fun defaultToken(url: String, org: String): String =
         if (validServerUrl(url.trim()) && url.trim() == BuildConfig.PEMESA_INFLUX_URL &&
             org.trim().isNotBlank() && org.trim() == BuildConfig.PEMESA_INFLUX_ORG)
@@ -63,7 +59,6 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     var savedTarget by remember { mutableStateOf(ServerTarget(prefs.url, prefs.organization, prefs.activity, prefs.wearable)) }
     var history by remember { mutableStateOf(ServerHistorySuggestions()) }
     var tokenVisible by remember { mutableStateOf(false) }
-    var confirmHistoryClear by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var custom by remember { mutableStateOf(prefs.custom) }
     var editing by remember { mutableStateOf(!prefs.serverConfigured) }
@@ -75,8 +70,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     val canKeepToken = savedToken && target == savedTarget
     val validDraft = validServerUrl(target.url) && target.org.isNotBlank() &&
         target.activity.isNotBlank() && target.wearable.isNotBlank() &&
-        target.activity != target.wearable && (canKeepToken || token.isNotBlank()) &&
-        validAcquisition(hz, interval) && validSensorSelection(sensors)
+        target.activity != target.wearable && (canKeepToken || token.isNotBlank())
     val confirmed = !busy && !editing && custom && current?.result == "CONFIRMED"
     fun reloadDraft() {
         custom = prefs.custom
@@ -85,7 +79,6 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
         url = if (custom) prefs.url else BuildConfig.PEMESA_INFLUX_URL
         org = if (custom) prefs.organization else BuildConfig.PEMESA_INFLUX_ORG
         activity = prefs.activity; wearable = prefs.wearable
-        hz = prefs.hz; interval = prefs.interval; sensors = prefs.sensors
         token = if (savedToken) "" else defaultToken(url, org)
         tokenVisible = false
     }
@@ -132,10 +125,6 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
             }
         }
     }
-    val names = listOf(t("Accelerometer","Accéléromètre"), t("Gyroscope","Gyroscope"), t("Gravity","Gravité"),
-        t("Linear acceleration","Accélération linéaire"), t("Rotation vector","Vecteur de rotation"),
-        t("Heart rate","Fréquence cardiaque"), t("Steps","Nombre de pas"), t("Light","Luminosité"),
-        t("Pressure","Pression"), t("Subjective fatigue","Fatigue subjective"), t("Magnetometer","Magnétomètre"))
     val historyLabel = t("Previous values", "Valeurs précédentes")
     Text("InfluxDB", style = MaterialTheme.typography.titleMedium)
     if (editing) {
@@ -163,41 +152,14 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
         ConfigSummaryLine(t("Wearable bucket", "Bucket montre"), wearable)
         ConfigSummaryLine("API Token", if (savedToken) t("Configured (hidden)", "Configuré (masqué)") else t("Not configured", "Non configuré"))
     }
-    Text(t("Acquisition", "Acquisition"), style = MaterialTheme.typography.titleMedium)
-    if (editing) {
-        Text(t("Sampling frequency", "Fréquence d’échantillonnage"))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(25, 50, 100).forEach { value ->
-                FilterChip(selected = hz == value, onClick = { hz = value }, label = { Text("$value Hz") }, enabled = !busy)
-            }
-        }
-        Text(t("Transmission interval", "Intervalle de transmission"))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(5, 10, 20).forEach { value ->
-                FilterChip(selected = interval == value, onClick = { interval = value }, label = { Text("$value s") }, enabled = !busy)
-            }
-        }
-    } else {
-        ConfigSummaryLine(t("Sampling frequency", "Fréquence d’échantillonnage"), "$hz Hz")
-        ConfigSummaryLine(t("Transmission interval", "Intervalle de transmission"), "$interval s")
-    }
-    ConfigSummaryLine(t("Samples per batch", "Échantillons par lot"), (hz * interval).toString())
-    Text(t("Selected signals", "Signaux sélectionnés"), style = MaterialTheme.typography.titleMedium)
-    if (editing) {
-        SensorSelectionControls(language, hz, names, sensors, { sensors = it }, sensorAvailability, !busy)
-    } else {
-        Text(SENSOR_KEYS.mapIndexedNotNull { index, key -> names[index].takeIf { key in sensors } }.joinToString(" · "))
-    }
-
     val buttonColor = if (confirmed) Color(0xFF287A42) else Color(0xFFC66A16)
     Button(modifier = Modifier.fillMaxWidth(),
-        enabled = !busy && !sensorAvailability.checking && (if (editing) validDraft else custom && savedToken && !confirmed),
+        enabled = !busy && (if (editing) validDraft else custom && savedToken && !confirmed),
         colors = ButtonDefaults.buttonColors(containerColor = buttonColor, contentColor = Color.White,
             disabledContainerColor = buttonColor, disabledContentColor = Color.White),
         onClick = {
             val saveDraft = editing
             val draftToken = token.trim()
-            val draftHz = hz; val draftInterval = interval; val draftSensors = sensors.toSet()
             busy = true
             current = null
             notice = ""
@@ -205,7 +167,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
                 try {
                     val ok = !saveDraft || withContext(Dispatchers.IO) {
                         prefs.saveServer(target.url, target.org, target.activity, target.wearable,
-                            draftToken, draftHz, draftInterval, draftSensors)
+                            draftToken)
                     }
                     if (!ok) {
                         notice = t("Could not save. Check settings and re-enter the token.", "Enregistrement impossible. Vérifiez les réglages et ressaisissez le jeton.")
@@ -213,12 +175,9 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
                         reloadDraft()
                         editing = false
                         history = withContext(Dispatchers.IO) { prefs.serverHistory() }
-                        val result = ConfigurationSync.synchronize(context)
+                        val result = ConfigurationSync.saveAndConfirm(context)
                         notice = ConfigurationSync.message(result, language == AppLanguage.FRENCH)
                         refreshConfirmation()
-                        if (result == ConfigSyncResult.CONFIRMED && current?.result != "CONFIRMED") {
-                            notice = t("Saved on phone. Confirmation could not be rechecked; retry.", "Enregistré sur le téléphone. Confirmation non revérifiée ; réessayez.")
-                        }
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { notice = t("Operation failed. Retry.", "Échec de l’opération. Réessayez.") }
@@ -227,9 +186,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
         }) {
         Text(when {
             busy -> t("In progress…", "En cours…")
-            confirmed -> t("Saved and confirmed", "Enregistrée et confirmée")
-            editing -> t("Save and confirm on watch", "Enregistrer et confirmer sur la montre")
-            else -> t("Retry watch confirmation", "Réessayer la confirmation de la montre")
+            else -> t("Save", "Enregistrer")
         })
     }
     if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -238,13 +195,13 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
             reloadDraft(); editing = true; notice = ""
         }) { Text(t("Edit configuration", "Modifier la configuration")) }
     } else if (custom) {
-        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && !sensorAvailability.checking, onClick = {
+        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
             reloadDraft(); editing = false; notice = ""
         }) { Text(t("Cancel changes", "Annuler les modifications")) }
     }
     if (notice.isNotBlank()) Text(notice)
-    Text(t("Confirmation checks the saved settings, not the InfluxDB connection or sensor availability. Changes apply at the next Start.",
-        "La confirmation vérifie les réglages enregistrés, pas la connexion InfluxDB ni la disponibilité des capteurs. Les changements s’appliquent au prochain Start."),
+    Text(t("Save confirms the settings on the selected watch. Start checks the saved revision without sending settings again.",
+        "Enregistrer confirme les réglages sur la montre sélectionnée. Start vérifie la version enregistrée sans renvoyer les réglages."),
         style = MaterialTheme.typography.bodySmall)
     if (!editing) {
         TextButton(enabled = !busy, onClick = onDiagnostics) {
@@ -253,9 +210,6 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     } else {
         TextButton(enabled = !busy && custom, onClick = { confirmReset = true }) {
             Text(t("Clear server configuration", "Effacer la configuration du serveur"))
-        }
-        TextButton(enabled = !busy, onClick = { confirmHistoryClear = true }) {
-            Text(t("Clear InfluxDB history", "Effacer l’historique InfluxDB"))
         }
     }
     if (confirmReset) AlertDialog(onDismissRequest = { confirmReset = false },
@@ -268,29 +222,14 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
                     val ok = withContext(Dispatchers.IO) { prefs.resetServer() }
                     if (ok) {
                         reloadDraft()
-                        notice = t("Server settings cleared. ", "Paramètres du serveur effacés. ") +
-                            ConfigurationSync.message(ConfigurationSync.synchronize(context), language == AppLanguage.FRENCH)
+                        notice = t("Server settings cleared on phone. Press Save after entering new settings.", "Paramètres effacés sur le téléphone. Appuyez sur Enregistrer après avoir saisi les nouveaux réglages.")
                         refreshConfirmation()
                     } else notice = t("Reset failed", "Échec de la réinitialisation")
                 } finally { busy = false }
             }
         }) { Text(t("Clear", "Effacer")) } },
         dismissButton = { TextButton(onClick = { confirmReset = false }) { Text(t("Cancel", "Annuler")) } })
-    if (confirmHistoryClear) AlertDialog(onDismissRequest = { confirmHistoryClear = false },
-        title = { Text(t("Clear InfluxDB history?", "Effacer l’historique InfluxDB ?")) },
-        text = { Text(t("Previous values will be removed from this phone. The active configuration is kept.",
-            "Les anciennes valeurs seront effacées de ce téléphone. La configuration active est conservée.")) },
-        confirmButton = { TextButton(onClick = {
-            confirmHistoryClear = false; busy = true
-            scope.launch {
-                try {
-                    val ok = withContext(Dispatchers.IO) { prefs.clearServerHistory() }
-                    if (ok) { history = ServerHistorySuggestions(); tokenVisible = false }
-                    notice = if (ok) t("History cleared.", "Historique effacé.") else t("Could not clear history.", "Impossible d’effacer l’historique.")
-                } finally { busy = false }
-            }
-        }) { Text(t("Clear", "Effacer")) } },
-        dismissButton = { TextButton(onClick = { confirmHistoryClear = false }) { Text(t("Cancel", "Annuler")) } })
+
 }
 
 @Composable
@@ -312,7 +251,11 @@ internal fun SensorSettings(language: String) {
     var selected by remember { mutableStateOf(prefs.sensors) }
     var notice by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var confirmed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        confirmed = ConfigurationSync.inspectLocal(context).result == "CONFIRMED"
+    }
     val names = listOf(t("Accelerometer","Accéléromètre"), t("Gyroscope","Gyroscope"), t("Gravity","Gravité"),
         t("Linear acceleration","Accélération linéaire"), t("Rotation vector","Vecteur de rotation"),
         t("Heart rate","Fréquence cardiaque"), t("Steps","Nombre de pas"), t("Light","Luminosité"),
@@ -322,17 +265,26 @@ internal fun SensorSettings(language: String) {
     val availability = remember(context) { SensorAvailabilityState(context) }
     SensorSelectionControls(language, prefs.hz, names, selected, {
         selected = it
+        confirmed = false
         notice = ""
     }, availability, !busy)
-    Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && !availability.checking && validSensorSelection(selected), onClick = {
+    val color = if (confirmed && !busy) Color(0xFF287A42) else Color(0xFFC66A16)
+    Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && !confirmed && !availability.checking && validSensorSelection(selected),
+        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White,
+            disabledContainerColor = color, disabledContentColor = Color.White), onClick = {
         busy = true
         val snapshot = selected
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { prefs.saveSensors(snapshot) }
-            notice = if (ok) ConfigurationSync.message(ConfigurationSync.synchronize(context), language == AppLanguage.FRENCH) else t("Save failed","Échec de l’enregistrement")
-            busy = false
+            try {
+                val ok = withContext(Dispatchers.IO) { prefs.saveSensors(snapshot) }
+                if (ok) {
+                    val result = ConfigurationSync.saveAndConfirm(context)
+                    confirmed = result == ConfigSyncResult.CONFIRMED
+                    notice = ConfigurationSync.message(result, language == AppLanguage.FRENCH)
+                } else notice = t("Save failed","Échec de l’enregistrement")
+            } finally { busy = false }
         }
-    }) { Text(t("Save sensors","Enregistrer les capteurs")) }
+    }) { Text(if (busy) t("In progress…", "En cours…") else t("Save","Enregistrer")) }
     if (notice.isNotEmpty()) Text(notice)
 }
 
@@ -440,10 +392,5 @@ private fun SensorSelectionControls(language: String, hz: Int, names: List<Strin
     TextButton(enabled = canEdit, onClick = { checkAndEnable(SENSOR_KEYS.toSet()) }) {
         Text(t("Enable all available", "Activer tous les capteurs disponibles"))
     }
-    TextButton(enabled = canEdit, onClick = {
-        availability.checking = true
-        warning = ""
-        scope.launch { try { availability.refresh() } finally { availability.checking = false } }
-    }) { Text(t("Recheck sensors", "Revérifier les capteurs")) }
     if (warning.isNotBlank()) Text(warning, color = Color(0xFF9A5310))
 }

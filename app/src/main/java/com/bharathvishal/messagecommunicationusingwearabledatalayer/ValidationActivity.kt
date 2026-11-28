@@ -385,11 +385,12 @@ class ValidationActivity : AppCompatActivity() {
                             require(prefs.serverConfigured)
                             prefs.configuration()
                         }
-                        val sync = ConfigurationSync.synchronize(this@ValidationActivity, node, forStart = true)
-                        if (sync != ConfigSyncResult.CONFIRMED ||
-                            CollectionPreferences(this@ValidationActivity).version() != snapshot.version) {
-                            commandNotice("Configuration not confirmed. Reconnect the watch or check Settings.",
-                                "Configuration non confirmée. Reconnectez la montre ou vérifiez les paramètres.")
+                        val confirmed = withContext(Dispatchers.IO) {
+                            ConfigurationSync.confirmedForStart(this@ValidationActivity, node, snapshot)
+                        }
+                        if (!confirmed) {
+                            commandNotice("Configuration not confirmed. Open Settings and press Save.",
+                                "Configuration non confirmée. Ouvrez les paramètres et appuyez sur Enregistrer.")
                             node?.let { WatchRegistry(this@ValidationActivity).release(it) }
                             applyStoppedState()
                             onFailure()
@@ -449,7 +450,10 @@ class ValidationActivity : AppCompatActivity() {
                         if (commandNeedsRecovery(message, result)) {
                             markCommandUncertain()
                         }
-                        commandNotice("Command rejected or watch unavailable. Check the watch.", "Commande refusée ou montre indisponible. Vérifiez la montre.")
+                        if (message.contains("Action: Start") && result == "REJECTED")
+                            commandNotice("Start rejected. Check the watch, InfluxDB and saved configuration; press Save again if needed.",
+                                "Start refusé. Vérifiez la montre, InfluxDB et la configuration ; appuyez sur Enregistrer si nécessaire.")
+                        else commandNotice("Command rejected or watch unavailable. Check the watch.", "Commande refusée ou montre indisponible. Vérifiez la montre.")
                     }
                     else -> {
                         onFailure()

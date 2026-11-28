@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
     private val collectionStatusPrefs by lazy { getSharedPreferences("pemesa_collection_v2", MODE_PRIVATE) }
     private val watchStatusPrefs by lazy { getSharedPreferences("pemesa_watches_v1", MODE_PRIVATE) }
     private val statusListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key in setOf("config_version", "selected", "pinned")) {
+        if (key == null || key in setOf("config_version", "confirmed_config", "selected", "pinned")) {
             // A new revision or target invalidates the previous confirmation immediately.
             configurationConfirmed = false
             statusRefresh.trySend(Unit)
@@ -80,18 +80,11 @@ class MainActivity : ComponentActivity() {
                     if (node == null || watchId.isNullOrBlank() || !prefs.serverConfigured || registry.pinned != null) {
                         configurationConfirmed = false
                     } else {
-                        val version = withContext(Dispatchers.IO) { prefs.version() }
-                        // Keep existing automatic synchronization, with one discovery per cycle.
-                        val result = ConfigurationSync.synchronize(context, requestedNode = node)
-                        val unchanged = withContext(Dispatchers.IO) {
-                            prefs.serverConfigured && prefs.version() == version &&
-                                registry.target == node && registry.pinned == null &&
-                                registry.list().any { it.node == node && it.id == watchId }
-                        }
-                        configurationConfirmed = unchanged && result == ConfigSyncResult.CONFIRMED
-                        if (result == ConfigSyncResult.OFFLINE) {
-                            // Do not show the selected watch as connected after a failed exchange.
-                            watchConnected = found.any { it.ready && it.node != node }
+                        // Discovery refreshes connectivity only. Confirmation is a saved receipt.
+                        configurationConfirmed = withContext(Dispatchers.IO) {
+                            registry.target == node && registry.pinned == null &&
+                                registry.list().any { it.node == node && it.id == watchId } &&
+                                prefs.confirmedAt(watchId, prefs.version()) > 0L
                         }
                     }
                 } catch (cancelled: CancellationException) {

@@ -49,15 +49,19 @@ internal object ConfigurationSync {
         finally { result.cancel(); client.removeListener(listener) }
     }
 
-    suspend fun synchronize(context: Context, requestedNode: String? = null, forStart: Boolean = false): ConfigSyncResult =
+    /** Only explicit Save buttons call this function. Start never transfers configuration. */
+    suspend fun saveAndConfirm(context: Context): ConfigSyncResult =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val registry = WatchRegistry(context)
-                if (requestedNode == null && !forStart && registry.pinned == null) discoverWatches(context)
-                val node = requestedNode ?: registry.target ?: return@withLock ConfigSyncResult.OFFLINE
-                if (registry.target != node || (!forStart && registry.pinned != null)) return@withLock ConfigSyncResult.BUSY
-                val watch = registry.list().firstOrNull { it.node == node } ?: return@withLock ConfigSyncResult.OFFLINE
+                if (registry.pinned != null) return@withLock ConfigSyncResult.BUSY
                 val prefs = CollectionPreferences(context)
+                if (!prefs.clearConfirmation()) return@withLock ConfigSyncResult.ERROR
+                discoverWatches(context)
+                val node = registry.target ?: return@withLock ConfigSyncResult.OFFLINE
+                if (registry.pinned != null) return@withLock ConfigSyncResult.BUSY
+                val watch = registry.list().firstOrNull { it.node == node } ?: return@withLock ConfigSyncResult.OFFLINE
+                if (!prefs.serverConfigured) return@withLock ConfigSyncResult.ERROR
                 val snapshot = try { prefs.configuration() } catch (_: Exception) { return@withLock ConfigSyncResult.ERROR }
                 val reachable = try {
                     Tasks.await(Wearable.getNodeClient(context).connectedNodes, 3, TimeUnit.SECONDS).any { it.id == node }
@@ -69,8 +73,15 @@ internal object ConfigurationSync {
                 val oldVersion = status.optString("version")
                 val oldHash = status.optString("hash")
                 if (prefs.version() != snapshot.version || registry.target != node) return@withLock ConfigSyncResult.CHANGED
-                if (configMatches(snapshot.version, snapshot.hash, oldVersion, oldHash)) return@withLock ConfigSyncResult.CONFIRMED
-                if (!forStart && registry.pinned != null) return@withLock ConfigSyncResult.BUSY
+                fun recordReceipt(): ConfigSyncResult {
+                    if (registry.pinned != null || registry.target != node ||
+                        registry.list().none { it.node == node && it.id == watch.id } ||
+                        prefs.version() != snapshot.version) return ConfigSyncResult.CHANGED
+                    return if (prefs.recordConfirmation(watch.id, snapshot.version)) ConfigSyncResult.CONFIRMED
+                    else ConfigSyncResult.ERROR
+                }
+                if (configMatches(snapshot.version, snapshot.hash, oldVersion, oldHash)) return@withLock recordReceipt()
+                if (registry.pinned != null) return@withLock ConfigSyncResult.BUSY
                 val reply = exchange(context, node, watch.id, JSONObject().put("action", "save")
                     .put("version", snapshot.version).put("hash", snapshot.hash).put("payload", snapshot.payload)
                     .put("expectedVersion", oldVersion).put("expectedHash", oldHash))
@@ -78,12 +89,11 @@ internal object ConfigurationSync {
                 if (reply.optString("result") == "BUSY") return@withLock ConfigSyncResult.BUSY
                 if (reply.optString("result") != "OK" ||
                     !configMatches(snapshot.version, snapshot.hash, reply.optString("version"), reply.optString("hash"))) return@withLock ConfigSyncResult.ERROR
-                if (prefs.version() != snapshot.version || registry.target != node) ConfigSyncResult.CHANGED
-                else ConfigSyncResult.CONFIRMED
+                recordReceipt()
             }
         }
 
-    /** Verify the saved configuration revision without transferring its contents. */
+    /** Local receipt only: opening settings must not confirm or send configuration. */
     suspend fun inspectLocal(context: Context): PhoneConfigurationView = withContext(Dispatchers.IO) {
         mutex.withLock {
             val prefs = CollectionPreferences(context)
@@ -106,18 +116,19 @@ internal object ConfigurationSync {
             )
             if (snapshot == null) return@withLock local.copy(result = "ERROR")
             if (node == null || watch == null) return@withLock local.copy(result = "NO_WATCH")
-            val reply = exchange(context, node, watch.id, JSONObject().put("action", "status"))
-                ?: return@withLock local.copy(result = "OFFLINE")
+            val at = prefs.confirmedAt(watch.id, snapshot.version)
             if (registry.target != node || prefs.version() != snapshot.version)
                 return@withLock local.copy(result = "CHANGED")
-            val result = when {
-                reply.optString("result") == "BUSY" -> "BUSY"
-                reply.optString("result") != "OK" -> "ERROR"
-                configMatches(snapshot.version, snapshot.hash, reply.optString("version"), reply.optString("hash")) -> "CONFIRMED"
-                else -> "DIFFERENT"
-            }
-            local.copy(result = result, checkedAt = System.currentTimeMillis())
+            local.copy(result = if (at > 0L) "CONFIRMED" else "UNVERIFIED", checkedAt = at)
         }
+    }
+
+    /** A local gate for Start; the watch independently checks version and digest before acquiring. */
+    fun confirmedForStart(context: Context, node: String?, snapshot: ConfigSnapshot): Boolean {
+        val registry = WatchRegistry(context)
+        if (node == null || registry.pinned != node || registry.target != node) return false
+        val watch = registry.list().firstOrNull { it.node == node } ?: return false
+        return CollectionPreferences(context).confirmedAt(watch.id, snapshot.version) > 0L
     }
 
     fun message(result: ConfigSyncResult, french: Boolean): String = when (result) {

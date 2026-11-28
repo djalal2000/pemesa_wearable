@@ -23,6 +23,24 @@ internal class CollectionPreferences(context: Context) {
         return nextVersion().also { check(prefs.edit().putString("config_version", it).commit()) }
     }
     fun version(): String = synchronized(configLock) { versionLocked() }
+
+    /** A receipt is recorded only after the user's Save receives a matching watch ACK. */
+    fun confirmedAt(watchId: String, version: String): Long = synchronized(configLock) {
+        if (version != versionLocked() || !serverConfigured) return@synchronized 0L
+        val receipt = runCatching { JSONObject(prefs.getString("confirmed_config", "") ?: "") }.getOrNull()
+        if (receipt?.optString("watchId") == watchId && receipt.optString("version") == version)
+            receipt.optLong("confirmedAt", 0L) else 0L
+    }
+
+    fun recordConfirmation(watchId: String, version: String): Boolean = synchronized(configLock) {
+        if (watchId.isBlank() || version != versionLocked() || !serverConfigured) return@synchronized false
+        prefs.edit().putString("confirmed_config", JSONObject().put("watchId", watchId)
+            .put("version", version).put("confirmedAt", System.currentTimeMillis()).toString()).commit()
+    }
+
+    fun clearConfirmation(): Boolean = synchronized(configLock) {
+        prefs.edit().remove("confirmed_config").commit()
+    }
     val custom: Boolean get() = prefs.getBoolean("custom", false)
     val url: String get() = prefs.getString("url", "") ?: ""
     val organization: String get() = prefs.getString("org", "") ?: ""
