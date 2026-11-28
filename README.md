@@ -148,6 +148,8 @@ In **Settings > InfluxDB**, enter the HTTPS server URL, organization, activity b
 
 Inertial samples retain their acquisition timestamp, activity label, participant identifier, session identifier, watch identifier, and sequence number.
 
+**Private Windows test build:** from the project root, run `powershell -NoProfile -ExecutionPolicy Bypass -File .\build-private-apks.ps1`. Enter the server URL, organization and a dedicated write-only token (masked input). The script builds both debug APKs locally and copies them into the ignored `build/private-apks/` directory. The activity and wearable buckets default to `activity` and `wearable`. The script does not upload artifacts or commit credentials. Existing saved server settings are not overwritten by the prefilled defaults. Use Edit configuration if necessary. Install both APKs from the same build, open PEMESA on the watch and press Save in InfluxDB. Do not publish the private APKs or build outputs.
+
 The active API token is encrypted using Android Keystore-backed encryption. To prefill the InfluxDB form for a controlled internal build, add these values to the ignored root `local.properties` (or set the same environment variables before compiling):
 
 ```properties
