@@ -95,7 +95,7 @@ Open PEMESA on both devices, grant the required sensor permissions on the watch,
 - Collects selected sensor signals and annotates inertial samples at acquisition time.
 - Buffers pending measurements in RAM and retries transient transmission failures.
 - Monitors device thermal status.
-- A foreground service continues acquisition and receives commands with the watch screen off. After collection and pending writes finish, the unbound idle service stops after 30 seconds. The Quit PEMESA button also closes the idle service explicitly.
+- A foreground service continues acquisition and receives commands with the watch screen off, including while idle. The watch display stays awake while PEMESA is visible; in the background the screen can sleep normally. There is no automatic idle shutdown. Use Quit PEMESA to close the service when no collection, pending transmission or unverified Stop prevents it. The operating system may still terminate the service.
 
 #### Motion Sensors
 
@@ -172,7 +172,7 @@ Stop confirms acquisition has ended and partial batches have been queued, not th
 
 ## Best Practices
 
-- Open PEMESA on the watch before starting. During an active collection, the foreground service is intended to continue when the watch interface is in the background. Do not force-stop the app.
+- Open PEMESA on the watch once before use. The foreground service is intended to stay available in the background, both before and during a collection. Do not force-stop the app. If the operating system terminates the service, reopen PEMESA; an interrupted recording is not automatically restarted.
 - Check sensor permissions, battery level, connectivity, and watch configuration before each session.
 - Position the watch correctly on the participant's wrist.
 - Validate sampling rates, annotation timing, transmission integrity, battery endurance, and thermal behavior on the target devices.

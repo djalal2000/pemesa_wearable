@@ -13,7 +13,6 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 
@@ -46,8 +45,6 @@ class RecordingService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var manager: WearCommunicationManager
     private var foreground = false
-    private var clientBound = false
-    private var idleSince = 0L
     private var observer: ((String) -> Unit)? = null
     private var display = "Waiting for mobile connection"
     private var lastNotification = ""
@@ -62,15 +59,8 @@ class RecordingService : Service() {
                 lastNotification = state.message
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(state.message))
             }
-            if (!clientBound && manager.quitBlockReason() == null) {
-                val now = SystemClock.elapsedRealtime()
-                if (idleSince == 0L) idleSince = now
-                if (now - idleSince >= 30000L) {
-                    // Apply the same command gate as explicit Quit so a queued Start
-                    // cannot race service shutdown.
-                    if (quitIfIdle() == null) return
-                }
-            } else idleSince = 0L
+            // Stay available for phone commands even with no bound Activity.
+            // Only an explicit safe Quit (or system termination) stops the idle service.
             handler.postDelayed(this, 1000L)
         }
     }
@@ -109,23 +99,11 @@ class RecordingService : Service() {
         return START_NOT_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder {
-        clientBound = true
-        idleSince = 0L
-        return binder
-    }
+    override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onUnbind(intent: Intent?): Boolean {
-        clientBound = false
         observer = null
-        idleSince = 0L
         return true
-    }
-
-    override fun onRebind(intent: Intent?) {
-        clientBound = true
-        idleSince = 0L
-        super.onRebind(intent)
     }
 
     internal fun attachDisplay(listener: (String) -> Unit) {
