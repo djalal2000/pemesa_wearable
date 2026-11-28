@@ -78,7 +78,7 @@ Open PEMESA on both devices, grant the required sensor permissions on the watch,
 
 - Remote control of acquisition: Start, Pause, Resume, and Stop.
 - Real-time activity annotation and fatigue assessment (0–5).
-- Smartwatch association, sensor selection, and acquisition settings.
+- Smartwatch association, sensor selection, and acquisition settings. All signals are disabled by default on a fresh installation; Enable all selects available signals, and Disable all clears the selection. Save confirms the settings on the watch. Start requires at least one selected signal. Existing saved selections are retained.
 - InfluxDB configuration, connection monitoring, and technical diagnostics.
 - Collection history with per-session reports, CSV export, and local deletion.
 - English and French interfaces.

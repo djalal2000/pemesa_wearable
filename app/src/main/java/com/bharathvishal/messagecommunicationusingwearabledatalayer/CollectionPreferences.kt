@@ -77,7 +77,7 @@ internal class CollectionPreferences(context: Context) {
         val array = input.getJSONArray("sensors")
         val keys = (0 until array.length()).map { array.getString(it) }.toSet()
         val study = listOf("project", "experiment", "site", "protocol").associateWith { input.getString(it) }
-        require(validAcquisition(frequency, seconds) && validSensorSelection(keys))
+        require(validAcquisition(frequency, seconds) && validSensorConfiguration(keys))
         require(study.values.all { it.length <= 120 && it.none(Char::isISOControl) })
         prefs.edit().putInt("hz", frequency).putInt("interval", seconds)
             .putStringSet("sensors", keys).putBoolean("vibration", input.getBoolean("vibration"))
@@ -143,7 +143,7 @@ internal class CollectionPreferences(context: Context) {
         val frequency = hz ?: this.hz
         val seconds = interval ?: this.interval
         val keys = sensors ?: this.sensors
-        require(validAcquisition(frequency, seconds) && validSensorSelection(keys))
+        require(validAcquisition(frequency, seconds) && validSensorConfiguration(keys))
         require(validServerUrl(url) && org.isNotBlank() && activity.isNotBlank() && wearable.isNotBlank() && activity != wearable)
         val target = ServerTarget(url, org, activity, wearable)
         val oldTarget = activeTarget().takeIf { custom }
@@ -171,11 +171,11 @@ internal class CollectionPreferences(context: Context) {
             .remove("activity").remove("wearable").remove("token").putString("config_version", nextVersion()).commit()
     }
     fun saveSensors(keys: Set<String>): Boolean = synchronized(configLock) {
-        validSensorSelection(keys) && (sensors == keys ||
+        validSensorConfiguration(keys) && (sensors == keys ||
             prefs.edit().putStringSet("sensors", keys.toSet()).putString("config_version", nextVersion()).commit())
     }
     fun configuration(): ConfigSnapshot = synchronized(configLock) {
-        require(validSensorSelection(sensors) && validAcquisition(hz, interval))
+        require(validSensorConfiguration(sensors) && validAcquisition(hz, interval))
         val json = JSONObject().put("sensors", JSONArray(sensors.sorted())).put("hz", hz).put("interval", interval)
         if (custom) {
             require(serverConfigured)

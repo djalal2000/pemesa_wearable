@@ -362,6 +362,12 @@ class ValidationActivity : AppCompatActivity() {
             return
         }
         if (message.contains("Action: Start")) {
+            if (!validSensorSelection(CollectionPreferences(this).sensors)) {
+                commandNotice("Select at least one signal in Sensors and press Save.",
+                    "Sélectionnez au moins un signal dans Capteurs et appuyez sur Enregistrer.")
+                onFailure()
+                return
+            }
             val node = communicator.lastNodeId
             if (node == null || !WatchRegistry(this).pin(node)) {
                 commandNotice("Select and associate a watch in Settings first.", "Sélectionnez et associez une montre dans les paramètres.")

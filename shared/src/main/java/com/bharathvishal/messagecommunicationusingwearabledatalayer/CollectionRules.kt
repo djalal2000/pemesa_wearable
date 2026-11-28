@@ -2,8 +2,15 @@ package com.bharathvishal.messagecommunicationusingwearabledatalayer
 
 import java.net.URI
 
-internal val DEFAULT_SENSOR_KEYS = setOf("accelerometer", "gyroscope", "gravity", "linear", "rotation", "heart", "steps", "light", "pressure", "fatigue")
-internal val SENSOR_KEYS = DEFAULT_SENSOR_KEYS.toList() + "magnetometer"
+internal val SENSOR_KEYS = listOf("accelerometer", "gyroscope", "gravity", "linear", "rotation",
+    "heart", "steps", "light", "pressure", "fatigue", "magnetometer")
+internal val DEFAULT_SENSOR_KEYS: Set<String> = emptySet()
+
+// An empty configuration can be saved; a recording still requires at least one signal.
+internal fun validSensorConfiguration(keys: Set<String>): Boolean = keys.all { it in SENSOR_KEYS }
+
+internal fun allSelectableSensors(available: Set<String>?): Set<String> =
+    SENSOR_KEYS.filter { available == null || it in available || it == "fatigue" }.toSet()
 
 internal fun validServerUrl(value: String): Boolean = runCatching {
     val uri = URI(value)
@@ -13,7 +20,7 @@ internal fun validServerUrl(value: String): Boolean = runCatching {
 }.getOrDefault(false)
 
 internal fun validSensorSelection(keys: Set<String>): Boolean =
-    keys.isNotEmpty() && keys.all { it in SENSOR_KEYS }
+    keys.isNotEmpty() && validSensorConfiguration(keys)
 
 internal fun validAcquisition(hz: Int, interval: Int): Boolean =
     hz in setOf(25, 50, 100) && interval in setOf(5, 10, 20) && hz * interval <= 2000

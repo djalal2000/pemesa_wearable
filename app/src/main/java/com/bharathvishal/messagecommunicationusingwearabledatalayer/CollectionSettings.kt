@@ -268,8 +268,12 @@ internal fun SensorSettings(language: String) {
         confirmed = false
         notice = ""
     }, availability, !busy)
+    if (selected.isEmpty()) {
+        Text(t("Select at least one signal before starting a collection.", "Sélectionnez au moins un signal avant de démarrer une collecte."),
+            color = Color(0xFF9A5310), style = MaterialTheme.typography.bodySmall)
+    }
     val color = if (confirmed && !busy) Color(0xFF287A42) else Color(0xFFC66A16)
-    Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && !confirmed && !availability.checking && validSensorSelection(selected),
+    Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && !confirmed && !availability.checking && validSensorConfiguration(selected),
         colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White,
             disabledContainerColor = color, disabledContentColor = Color.White), onClick = {
         busy = true
@@ -328,7 +332,7 @@ private fun SensorSelectionControls(language: String, hz: Int, names: List<Strin
         scope.launch {
             try {
                 val available = availability.refresh()
-                val allowed = if (available == null) keys else keys.intersect(available + "fatigue")
+                val allowed = keys.intersect(allSelectableSensors(available))
                 val missing = keys - allowed
                 onChange(snapshot + allowed)
                 warning = when {
@@ -389,8 +393,13 @@ private fun SensorSelectionControls(language: String, hz: Int, names: List<Strin
             "Certains capteurs déjà sélectionnés sont indisponibles. Désactivez-les ou vérifiez les autorisations de la montre avant la collecte."),
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
-    TextButton(enabled = canEdit, onClick = { checkAndEnable(SENSOR_KEYS.toSet()) }) {
-        Text(t("Enable all available", "Activer tous les capteurs disponibles"))
+    val selectable = allSelectableSensors(available)
+    val allEnabled = selectable.isNotEmpty() && selected.containsAll(selectable)
+    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = canEdit, onClick = {
+        warning = ""
+        if (allEnabled) onChange(emptySet()) else checkAndEnable(SENSOR_KEYS.toSet())
+    }) {
+        Text(if (allEnabled) t("Disable all", "Tout désactiver") else t("Enable all", "Tout activer"))
     }
     if (warning.isNotBlank()) Text(warning, color = Color(0xFF9A5310))
 }
