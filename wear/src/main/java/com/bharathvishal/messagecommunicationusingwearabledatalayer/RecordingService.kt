@@ -65,7 +65,7 @@ class RecordingService : Service() {
             if (!clientBound && manager.quitBlockReason() == null) {
                 val now = SystemClock.elapsedRealtime()
                 if (idleSince == 0L) idleSince = now
-                if (now - idleSince >= 15000L) {
+                if (now - idleSince >= 30000L) {
                     // Apply the same command gate as explicit Quit so a queued Start
                     // cannot race service shutdown.
                     if (quitIfIdle() == null) return
