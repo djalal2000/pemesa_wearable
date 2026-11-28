@@ -1,8 +1,6 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.jetbrains.kotlin.android)
-    alias(libs.plugins.compose.compiler)
-    alias(libs.plugins.jetbrains.kotlin.kapt)
 }
 
 android {
@@ -19,9 +17,17 @@ android {
         versionName = "3.9.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    // Compile identical protocol, tests and launcher resources from one source of truth.
+    sourceSets {
+        getByName("main") {
+            java.srcDir(rootProject.file("shared/src/main/java"))
+            res.srcDir(rootProject.file("shared/src/main/res"))
+        }
+        getByName("test").java.srcDir(rootProject.file("shared/src/test/java"))
+    }
+
     buildFeatures {
         viewBinding = true
-        compose = true
     }
     buildTypes {
         debug {
@@ -49,9 +55,6 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.15"
-    }
 
     packaging {
         jniLibs {
@@ -66,36 +69,16 @@ android {
 dependencies {
     implementation("com.squareup.retrofit2:retrofit:2.9.0")
 
-    implementation ("com.squareup.retrofit2:converter-moshi:2.9.0")
     implementation ("com.squareup.okhttp3:logging-interceptor:4.9.3")
     implementation(libs.androidx.appcompat)
-    implementation(libs.androidx.legacy.legacysupport)
     implementation(libs.jetbrains.kotlinx.couroutine)
-    implementation(libs.coil.kt)
     implementation(libs.jetbrains.kotlin.stdlib)
-    implementation(libs.google.android.material)
-    implementation(libs.androidx.constraintlayout)
     testImplementation(libs.junit)
-    implementation(libs.glide)
-    annotationProcessor(libs.glide.compiler)
     androidTestImplementation(libs.androidx.espresso.core)
-    implementation(libs.androidx.cardview)
-    implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material3.windowsize)
-    implementation(libs.androidx.compose.material3.windowsize)
     implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.androidx.activity.compose)
-    androidTestImplementation(libs.androidx.ui.test.junit4)
-    debugImplementation(libs.androidx.compose.ui.tooling)
-    implementation(libs.androidx.compose.ui.tooling.preview)
-    implementation(libs.androidx.core.core.splashscreen)
-    implementation(libs.androidx.compose.material.material.icons)
-    implementation(libs.google.accompanist.accompanist)
     implementation(libs.playservices.wearable)
-    implementation(libs.androidx.recyclerview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.wear)
     compileOnly(libs.google.android.wearable)
     implementation(libs.google.android.support.wearable)
 }
-

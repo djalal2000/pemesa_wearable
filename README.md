@@ -8,6 +8,7 @@
 PEMESA/
 ├── app/          # Android mobile application
 ├── wear/         # Wear OS application
+├── shared/       # Common protocol, tests and launcher resources
 └── README.md
 ```
 
@@ -79,6 +80,7 @@ Open PEMESA on both devices, grant the required sensor permissions on the watch,
 - Real-time activity annotation and fatigue assessment (0–5).
 - Smartwatch association, sensor selection, and acquisition settings.
 - InfluxDB configuration, connection monitoring, and technical diagnostics.
+- Collection history with per-session reports, CSV export, and local deletion.
 - English and French interfaces.
 
 #### Main Interfaces
@@ -93,6 +95,7 @@ Open PEMESA on both devices, grant the required sensor permissions on the watch,
 - Collects selected sensor signals and annotates inertial samples at acquisition time.
 - Buffers pending measurements in RAM and retries transient transmission failures.
 - Monitors device thermal status.
+- A foreground service continues acquisition and receives commands with the watch screen off. After collection and pending writes finish, the unbound idle service stops after 15 seconds. The Quit PEMESA button also closes the idle service explicitly.
 
 #### Motion Sensors
 
@@ -165,11 +168,11 @@ The watch can continue an active recording if the phone disconnects while the wa
 
 During Internet outages, pending measurements are buffered in RAM. The activity queue holds up to 32 waiting batches, and the wearable queue is limited to 2,048 pending records. Each in-flight batch has a five-minute retry budget. Data may be lost if buffers fill, retries fail, or the watch process stops.
 
-Stop confirms acquisition has ended and partial batches have been queued, not that all measurements have reached InfluxDB. No measurement data are permanently stored by the application on the watch.
+Stop confirms acquisition has ended and partial batches have been queued, not that all measurements have reached InfluxDB. No raw measurement data are permanently stored by the application on the watch. The phone saves verified session reports in Settings > History & cache. Refresh pending reports when the watch is available, export individual or all reports as CSV, or delete reports locally without affecting InfluxDB.
 
 ## Best Practices
 
-- Keep PEMESA open on the watch during acquisition.
+- Open PEMESA on the watch before starting. During an active collection, the foreground service is intended to continue when the watch interface is in the background. Do not force-stop the app.
 - Check sensor permissions, battery level, connectivity, and watch configuration before each session.
 - Position the watch correctly on the participant's wrist.
 - Validate sampling rates, annotation timing, transmission integrity, battery endurance, and thermal behavior on the target devices.
