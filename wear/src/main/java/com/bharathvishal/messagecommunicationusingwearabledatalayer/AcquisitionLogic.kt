@@ -109,3 +109,10 @@ internal class WearableBatch<T>(private val capacity: Int = 64) {
 
 internal fun acquisitionCallbackAllowed(callbackGeneration: Long, activeGeneration: Long, stopped: Boolean, paused: Boolean): Boolean =
     callbackGeneration == activeGeneration && !stopped && !paused
+
+/** Stop confirmation covers acquisition only, not the asynchronous InfluxDB queues. */
+internal fun acquisitionFullyStopped(stopped: Boolean, paused: Boolean, timerRunning: Boolean,
+                                     listenerRegistered: Boolean, sensorThreadAttached: Boolean,
+                                     startPending: Boolean, inertialBuffered: Int, wearableBuffered: Int): Boolean =
+    stopped && !paused && !timerRunning && !listenerRegistered && !sensorThreadAttached &&
+        !startPending && inertialBuffered == 0 && wearableBuffered == 0

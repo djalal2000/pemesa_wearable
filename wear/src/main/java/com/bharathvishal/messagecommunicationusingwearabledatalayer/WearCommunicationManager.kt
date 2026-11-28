@@ -393,10 +393,21 @@ class WearCommunicationManager(
                     .addOnFailureListener { Log.w(TAG, "Command acknowledgement failed") }
             }
             if (!authorized(node)) { reply("REJECTED"); return@post }
+            if (payload == "Action: StopStatus") {
+                // A fresh read-only verification, never served from cached command ACKs.
+                val stopped = synchronized(recordingLock) {
+                    acquisitionFullyStopped(stop, paused, sensorTimer != null,
+                        sensorListener != null, sensorThread != null, startJob?.isCompleted == false,
+                        pendingSamples.size, pendingWearable.size)
+                }
+                reply(if (stopped) "OK" else "UNKNOWN")
+                return@post
+            }
             val config = envelope.optJSONObject("configuration")
             if (payload.contains("Action: Start") && config == null) { reply("REJECTED"); return@post }
             if (payload.contains("Action: Start") && config != null) {
-                if (startJob?.isActive == true || configJob?.isActive == true || sensorTimer != null) { reply("REJECTED"); return@post }
+                if (startJob?.isActive == true || configJob?.isActive == true || sensorTimer != null ||
+                    sensorListener != null || sensorThread != null) { reply("REJECTED"); return@post }
                 if (validatedCommand(payload, false) == null) { reply("REJECTED"); return@post }
                 startJob = controlScope.launch {
                     try {
@@ -871,9 +882,13 @@ class WearCommunicationManager(
 
     private fun releaseSensorCallbacks() {
         val listener = sensorListener
-        sensorListener = null
         try {
-            if (listener != null && ::sensorManager.isInitialized) sensorManager.unregisterListener(listener)
+            if (listener != null) {
+                check(::sensorManager.isInitialized)
+                sensorManager.unregisterListener(listener)
+            }
+            // Retain the reference if unregisterListener fails so Stop can be retried.
+            sensorListener = null
         } finally {
             sensorThread?.quitSafely()
             sensorThread = null

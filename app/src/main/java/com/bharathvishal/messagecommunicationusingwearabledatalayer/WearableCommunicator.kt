@@ -168,6 +168,23 @@ class WearableCommunicator(
     /** Wait for execution on the watch, not merely successful transport submission. */
     suspend fun sendConfirmedCommand(message: String, configuration: org.json.JSONObject? = null): String {
         val node = lastNodeId?.takeIf { it == registry.target } ?: return "NO_CONNECTION"
+        val result = exchangeCommand(node, message, configuration)
+        if (message != "Action: Stop" && message != "Action: Refresh") return result
+        if (result != "OK" && !(message == "Action: Stop" && result == "UNKNOWN")) return result
+
+        // Do not trust a transport ACK alone. Request the live acquisition state from
+        // the same selected watch using a new correlated request ID.
+        repeat(2) { attempt ->
+            if (registry.target != node || lastNodeId != node) return "UNKNOWN"
+            val verified = exchangeCommand(node, "Action: StopStatus", null)
+            if (verified == "OK" && registry.target == node && lastNodeId == node) return "OK"
+            if (verified == "REJECTED") return "UNKNOWN"
+            if (attempt == 0) kotlinx.coroutines.delay(250L)
+        }
+        return "UNKNOWN"
+    }
+
+    private suspend fun exchangeCommand(node: String, message: String, configuration: org.json.JSONObject?): String {
         val id = java.util.UUID.randomUUID().toString()
         val pending = PendingCommand(node, kotlinx.coroutines.CompletableDeferred())
         pendingCommands[id] = pending

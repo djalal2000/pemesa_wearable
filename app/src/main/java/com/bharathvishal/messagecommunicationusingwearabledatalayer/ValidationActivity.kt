@@ -442,7 +442,10 @@ class ValidationActivity : AppCompatActivity() {
                     else -> {
                         onFailure()
                         markCommandUncertain()
-                        commandNotice("No execution confirmation. Check the watch and use Stop or Refresh.", "Exécution non confirmée. Vérifiez la montre puis utilisez Stop ou Actualiser.")
+                        if (message == "Action: Stop" || message == "Action: Refresh")
+                            commandNotice("Watch stop not verified. Reconnect and press Stop again.",
+                                "Arrêt de la montre non vérifié. Reconnectez-la et appuyez de nouveau sur Stop.")
+                        else commandNotice("No execution confirmation. Check the watch and use Stop or Refresh.", "Exécution non confirmée. Vérifiez la montre puis utilisez Stop ou Actualiser.")
                     }
                 }
             } finally {
@@ -472,12 +475,13 @@ class ValidationActivity : AppCompatActivity() {
 
     private fun stopRecording(after: () -> Unit = {}) {
         confirmedCommand("Action: Stop") {
-            applyStoppedState()
+            applyStoppedState(verifiedOnWatch = true)
+            communicator.requestInfluxStatus()
             after()
         }
     }
 
-    private fun applyStoppedState() {
+    private fun applyStoppedState(verifiedOnWatch: Boolean = false) {
         binding.startRecordingButton.isEnabled = true
         binding.stopRecordingButton.isEnabled = false
         uiStyleButton(binding.stopRecordingButton, ContextCompat.getColor(this, android.R.color.darker_gray))
@@ -492,7 +496,9 @@ class ValidationActivity : AppCompatActivity() {
 
         stopTimer()
 
-        Toast.makeText(this, localized("Recording stopped"), Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (verifiedOnWatch)
+            commandText("Recording stopped and verified on the watch.", "Collecte arrêtée et vérifiée sur la montre.")
+            else localized("Recording stopped"), Toast.LENGTH_SHORT).show()
     }
 
     private fun setupButtonListeners() {
@@ -950,7 +956,8 @@ class ValidationActivity : AppCompatActivity() {
         updateActivityButtonColor()
         updateActivityStatusText()
 
-        applyStoppedState()
+        applyStoppedState(verifiedOnWatch = true)
+        communicator.requestInfluxStatus()
         confirmedFatigue = 0
         binding.TirednessSeekBar.progress = 0
         binding.timerTextView.text = "00:00:00:000"
