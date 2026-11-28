@@ -73,8 +73,11 @@ class MainActivity : ComponentActivity() {
             val prefs = CollectionPreferences(context)
             while (true) {
                 try {
-                    val found = discoverWatches(context)
-                    watchConnected = found.any { it.ready }
+                    val found = discoverWatches(context) { connected ->
+                        watchConnected = connected
+                        if (!connected) configurationConfirmed = false
+                    }
+                    watchConnected = found.isNotEmpty()
                     val node = registry.target
                     val watchId = found.firstOrNull { it.ready && it.node == node }?.info?.optString("watchId")
                     if (node == null || watchId.isNullOrBlank() || !prefs.serverConfigured || registry.pinned != null) {

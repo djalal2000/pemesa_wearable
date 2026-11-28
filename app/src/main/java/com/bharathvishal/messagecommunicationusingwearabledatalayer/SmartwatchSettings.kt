@@ -48,12 +48,15 @@ internal data class FoundWatch(val node: String, val name: String, val info: JSO
 private val discoveryMutex = Mutex()
 
 /** Discover already connected Wear OS devices; no PEMESA pairing code. */
-internal suspend fun discoverWatches(context: Context): List<FoundWatch> = discoveryMutex.withLock {
+internal suspend fun discoverWatches(context: Context, onTransportStatus: (Boolean) -> Unit = {}): List<FoundWatch> = discoveryMutex.withLock {
     val nodes = withContext(Dispatchers.IO) {
         try { Tasks.await(Wearable.getNodeClient(context).connectedNodes, 5, TimeUnit.SECONDS) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }
-    } ?: return@withLock emptyList()
+    }
+    // Data Layer connectivity is independent of the PEMESA service acknowledgement.
+    onTransportStatus(!nodes.isNullOrEmpty())
+    if (nodes == null) return@withLock emptyList()
     val found = coroutineScope { nodes.take(50).map { node -> async {
         FoundWatch(node.id, node.displayName, deviceRequest(context, node.id, "info"))
     } }.awaitAll() }
@@ -108,8 +111,9 @@ internal fun SmartwatchSettings(language: String) {
                     Icon(painterResource(R.drawable.ic_pemesa_round_watch), null, tint = androidx.compose.ui.graphics.Color.Unspecified, modifier = Modifier.size(48.dp))
                     Column(Modifier.weight(1f)) {
                         Text(watch.name, style = MaterialTheme.typography.titleMedium)
-                        Text(if (watch.ready) t("PEMESA ready", "PEMESA prête") else t("Connected — PEMESA unavailable", "Connectée — PEMESA indisponible"),
-                            color = if (watch.ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                        Text(t("Connected", "Connectée"), color = androidx.compose.ui.graphics.Color(0xFF287A42))
+                        Text(if (watch.ready) t("PEMESA ready", "PEMESA prête") else t("PEMESA unavailable", "PEMESA indisponible"),
+                            color = if (watch.ready) androidx.compose.ui.graphics.Color(0xFF287A42) else androidx.compose.ui.graphics.Color(0xFFC66A16))
                         if (battery in 0..100) Text("🔋 $battery%")
                     }
                 }
