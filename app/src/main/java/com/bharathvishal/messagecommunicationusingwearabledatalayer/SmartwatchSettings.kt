@@ -112,8 +112,6 @@ internal fun SmartwatchSettings(language: String) {
                     Column(Modifier.weight(1f)) {
                         Text(watch.name, style = MaterialTheme.typography.titleMedium)
                         Text(t("Connected", "Connectée"), color = androidx.compose.ui.graphics.Color(0xFF287A42))
-                        Text(if (watch.ready) t("PEMESA ready", "PEMESA prête") else t("PEMESA unavailable", "PEMESA indisponible"),
-                            color = if (watch.ready) androidx.compose.ui.graphics.Color(0xFF287A42) else androidx.compose.ui.graphics.Color(0xFFC66A16))
                         if (battery in 0..100) Text("🔋 $battery%")
                     }
                 }
