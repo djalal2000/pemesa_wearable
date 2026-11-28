@@ -359,6 +359,19 @@ private fun SensorSelectionControls(language: String, hz: Int, names: List<Strin
             color = Color(0xFF9A5310), style = MaterialTheme.typography.bodySmall)
     }
     val available = availability.available
+    val selectable = allSelectableSensors(available)
+    val allEnabled = selectable.isNotEmpty() && selected.containsAll(selectable)
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(t("All sensors", "Tous les capteurs"), modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium)
+            Switch(checked = allEnabled, enabled = canEdit, onCheckedChange = { checked ->
+                warning = ""
+                if (checked) checkAndEnable(SENSOR_KEYS.toSet()) else onChange(emptySet())
+            })
+        }
+    }
+    HorizontalDivider()
     SENSOR_KEYS.forEachIndexed { index, key ->
         val verified = key == "fatigue" || available?.contains(key) == true
         val unavailable = key != "fatigue" && available != null && key !in available
@@ -392,14 +405,6 @@ private fun SensorSelectionControls(language: String, hz: Int, names: List<Strin
         Text(t("Some previously selected sensors are unavailable. Disable them or check watch permissions before recording.",
             "Certains capteurs déjà sélectionnés sont indisponibles. Désactivez-les ou vérifiez les autorisations de la montre avant la collecte."),
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-    }
-    val selectable = allSelectableSensors(available)
-    val allEnabled = selectable.isNotEmpty() && selected.containsAll(selectable)
-    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = canEdit, onClick = {
-        warning = ""
-        if (allEnabled) onChange(emptySet()) else checkAndEnable(SENSOR_KEYS.toSet())
-    }) {
-        Text(if (allEnabled) t("Disable all", "Tout désactiver") else t("Enable all", "Tout activer"))
     }
     if (warning.isNotBlank()) Text(warning, color = Color(0xFF9A5310))
 }
