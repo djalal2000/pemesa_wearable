@@ -173,9 +173,6 @@ class MainActivity : ComponentActivity() {
                                     when (item) {
                                         "Exit" -> finish()
                                         "Smartwatch" -> { settingsPage = "watches"; showSettings = true }
-                                        "InfluxDB" -> { settingsPage = "server"; showSettings = true }
-                                        "Sensors" -> { settingsPage = "sensors"; showSettings = true }
-                                        "Acquisition" -> { settingsPage = "acquisition"; showSettings = true }
                                         "Settings" -> { settingsPage = null; showSettings = true }
                                         "About" -> showAboutDialog()
                                     }
@@ -505,24 +502,6 @@ fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLan
                                 modifier = Modifier.size(24.dp), tint = Color.Unspecified)
                         },
                         trailingIcon = { SetupStatusDot(watchConnected, language, connection = true) }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("InfluxDB") },
-                        onClick = { expanded = false; onMenuItemClick("InfluxDB") },
-                        leadingIcon = { Icon(Icons.Filled.Storage, contentDescription = null) },
-                        trailingIcon = { SetupStatusDot(configurationConfirmed, language) }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (language == AppLanguage.FRENCH) "Capteurs" else "Sensors") },
-                        onClick = { expanded = false; onMenuItemClick("Sensors") },
-                        leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null) },
-                        trailingIcon = { SetupStatusDot(configurationConfirmed, language) }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Acquisition") },
-                        onClick = { expanded = false; onMenuItemClick("Acquisition") },
-                        leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null) },
-                        trailingIcon = { SetupStatusDot(configurationConfirmed, language) }
                     )
                     DropdownMenuItem(
                         text = { Text(tr("Settings")) },
