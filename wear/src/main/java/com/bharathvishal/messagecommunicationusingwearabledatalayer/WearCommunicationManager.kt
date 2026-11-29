@@ -19,7 +19,7 @@ import kotlinx.coroutines.*
 internal class WearCommunicationManager(
     private val context: Context,
     private val onDisplayChanged: (WatchDisplay) -> Unit
-) : MessageClient.OnMessageReceivedListener {
+) : MessageClient.OnMessageReceivedListener, CapabilityClient.OnCapabilityChangedListener {
 
     companion object {
         private const val TAG = "WearComm"
@@ -36,15 +36,43 @@ internal class WearCommunicationManager(
     private val sharedPref: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    var mobileDeviceConnected: Boolean = false
-        set(value) {
-            if (field != value) {
-                field = value
-                commandHandler.post { updateUI() }
-            }
-        }
+    // Main-thread-only transport state, independent of acquisition.
+    private var mobileDeviceConnected = false
+    private var reachablePhones = emptySet<String>()
+    private var connectionListening = false
+    private var capabilityGeneration = 0L
 
-    var mobileNodeUri: String? = null
+    private fun updatePhoneConnection() {
+        val connected = associatedPhoneReachable(devicePrefs.getString("owner", null), reachablePhones)
+        if (mobileDeviceConnected == connected) return
+        mobileDeviceConnected = connected
+        HealthJournal.add(if (connected) HealthCode.WATCH_CONNECTED else HealthCode.WATCH_LOST)
+        updateUI()
+    }
+
+    private fun refreshPhoneCapability() {
+        if (!connectionListening || shuttingDown) return
+        val generation = ++capabilityGeneration
+        Wearable.getCapabilityClient(context).getCapability(PEMESA_PHONE_CAPABILITY, CapabilityClient.FILTER_REACHABLE)
+            .addOnSuccessListener { info ->
+                if (connectionListening && !shuttingDown && generation == capabilityGeneration) {
+                    reachablePhones = info.nodes.map { it.id }.toSet()
+                    updatePhoneConnection()
+                }
+            }
+            .addOnFailureListener {
+                if (connectionListening && !shuttingDown && generation == capabilityGeneration) {
+                    reachablePhones = emptySet()
+                    updatePhoneConnection()
+                }
+            }
+    }
+
+    override fun onCapabilityChanged(info: CapabilityInfo) {
+        if (!connectionListening || shuttingDown || info.name != PEMESA_PHONE_CAPABILITY) return
+        // Query reachable nodes explicitly; ignore any earlier in-flight snapshot.
+        refreshPhoneCapability()
+    }
 
     private lateinit var sensorManager: SensorManager
     private var sensorThread: android.os.HandlerThread? = null
@@ -218,10 +246,20 @@ internal class WearCommunicationManager(
         thermalMonitor.start()
         Log.d(TAG, "🔌 Registering listeners")
         Wearable.getMessageClient(context).addListener(this)
+        connectionListening = true
+        val generation = ++capabilityGeneration
+        Wearable.getCapabilityClient(context).addListener(this, PEMESA_PHONE_CAPABILITY)
+            .addOnCompleteListener {
+                if (connectionListening && !shuttingDown && generation == capabilityGeneration)
+                    refreshPhoneCapability()
+            }
     }
 
     fun unregisterListeners() {
         Log.d(TAG, "❌ Unregistering listeners")
+        connectionListening = false
+        ++capabilityGeneration
+        Wearable.getCapabilityClient(context).removeListener(this, PEMESA_PHONE_CAPABILITY)
         Wearable.getMessageClient(context).removeListener(this)
     }
 
@@ -246,13 +284,6 @@ internal class WearCommunicationManager(
                     }
                     val payload = "AppOpenWearableACK".toByteArray()
                     Wearable.getMessageClient(context).sendMessage(nodeId, path, payload)
-                        .addOnCompleteListener {
-                            if (it.isSuccessful) {
-                                if (!mobileDeviceConnected) HealthJournal.add(HealthCode.WATCH_CONNECTED)
-                                mobileDeviceConnected = true
-                                mobileNodeUri = nodeId
-                            }
-                        }
                 }
 
                 WATCH_BATTERY_PATH -> {
@@ -313,6 +344,8 @@ internal class WearCommunicationManager(
                 if (!authorized(node) && !associationBusy() &&
                     (owner == null || nodes.none { it.id == owner })) {
                     devicePrefs.edit().putString("owner", node).commit()
+                    updatePhoneConnection()
+                    refreshPhoneCapability()
                 }
                 if (authorized(node)) applyPhoneLanguage(request.optString("language"))
                 val battery = context.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
