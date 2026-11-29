@@ -145,6 +145,7 @@ class MainActivity : ComponentActivity() {
                             onLanguageSelected = { lang ->
                                 AppLanguage.set(this, lang)
                                 currentLanguage = lang
+                                statusRefresh.trySend(Unit)
                                 Toast.makeText(this, tr("Selected language:") + " " + AppLanguage.languageName(lang), Toast.LENGTH_SHORT).show()
                                 showLangDialog = false
                             }

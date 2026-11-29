@@ -66,9 +66,10 @@ class RecordingService : Service() {
             val state = manager.serviceState()
             manager.persistSessionReport()
             updateProtection(state)
-            if (state.message != lastNotification) {
-                lastNotification = state.message
-                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(state.message))
+            val message = WatchLanguage.notification(this@RecordingService, state.message)
+            if (message != lastNotification) {
+                lastNotification = message
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
             }
             // Stay available for phone commands even with no bound Activity.
             // Only an explicit safe Quit (or system termination) stops the idle service.
@@ -78,7 +79,7 @@ class RecordingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        display = WatchDisplay(getString(R.string.mobile_device_is_connected))
+        display = WatchDisplay(WatchLanguage.text(this, R.string.mobile_device_is_connected))
         if (Build.VERSION.SDK_INT >= 26) {
             val channel = NotificationChannel(CHANNEL, "PEMESA collection", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -92,18 +93,19 @@ class RecordingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!foreground) {
             try {
-                val notice = notification("Ready for collection")
+                val ready = WatchLanguage.text(this, R.string.notice_ready)
+                val notice = notification(ready)
                 if (Build.VERSION.SDK_INT >= 34) {
                     startForeground(NOTIFICATION_ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
                 } else startForeground(NOTIFICATION_ID, notice)
                 foreground = true
-                lastNotification = "Ready for collection"
+                lastNotification = ready
                 manager.registerListeners()
                 handler.post(monitor)
             } catch (error: Exception) {
                 Log.e("RecordingService", "Foreground service unavailable", error)
                 foreground = false
-                display = WatchDisplay(getString(R.string.collection_unavailable))
+                display = WatchDisplay(WatchLanguage.text(this, R.string.collection_unavailable))
                 observer?.invoke(display)
                 stopSelf()
             }

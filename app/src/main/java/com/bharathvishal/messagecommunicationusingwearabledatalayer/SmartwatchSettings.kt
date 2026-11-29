@@ -35,6 +35,7 @@ private suspend fun deviceRequest(context: Context, node: String, action: String
     try {
         Tasks.await(client.addListener(listener), 5, TimeUnit.SECONDS)
         val request = JSONObject().put("id", requestId).put("action", action)
+            .put("language", AppLanguage.wireLanguage(context))
         Tasks.await(client.sendMessage(node, DEVICE_PATH, request.toString().toByteArray(Charsets.UTF_8)), 5, TimeUnit.SECONDS)
         withTimeoutOrNull(5000L) { waiter.await() }
     } catch (cancelled: CancellationException) { throw cancelled }

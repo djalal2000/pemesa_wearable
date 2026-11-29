@@ -123,7 +123,7 @@ class WearableCommunicator(
                 pendingConnectionAck = response
                 Wearable.getMessageClient(context)
                     .sendMessage(node.id, APP_OPEN_WEARABLE_PAYLOAD_PATH,
-                        wearableAppCheckPayload.toByteArray(StandardCharsets.UTF_8))
+                        "$wearableAppCheckPayload:${AppLanguage.wireLanguage(context)}".toByteArray(StandardCharsets.UTF_8))
                     .addOnFailureListener { error -> response.completeExceptionally(error) }
 
                 val appOpen = withTimeoutOrNull(connectionTimeoutMs) {

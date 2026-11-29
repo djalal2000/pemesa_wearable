@@ -32,11 +32,11 @@ internal class WatchThermalMonitor(private val context: Context) {
         when {
             level >= 4 && previous < 4 -> {
                 HealthJournal.add(HealthCode.THERMAL_CRITICAL, level.toLong())
-                Toast.makeText(context, "PEMESA: critical thermal state. Stop safely and let the watch cool.", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, WatchLanguage.text(context, R.string.notice_thermal_critical), Toast.LENGTH_LONG).show()
             }
             level >= 3 && previous < 3 -> {
                 HealthJournal.add(HealthCode.THERMAL_HIGH, level.toLong())
-                Toast.makeText(context, "PEMESA: watch overheating. Let it cool.", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, WatchLanguage.text(context, R.string.notice_thermal_high), Toast.LENGTH_LONG).show()
             }
             level < 3 && previous >= 3 -> HealthJournal.add(HealthCode.THERMAL_RECOVERED, level.toLong())
         }

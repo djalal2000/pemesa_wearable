@@ -239,6 +239,11 @@ internal class WearCommunicationManager(
                 CONFIG_PATH -> receiveConfiguration(messageEvent.sourceNodeId, messageStr)
                 APP_OPEN_WEARABLE_PAYLOAD_PATH -> {
                     val nodeId = messageEvent.sourceNodeId
+                    languageFromConnectionPing(messageStr)?.let { requested ->
+                        commandHandler.post {
+                            if (!shuttingDown && authorized(nodeId)) applyPhoneLanguage(requested)
+                        }
+                    }
                     val payload = "AppOpenWearableACK".toByteArray()
                     Wearable.getMessageClient(context).sendMessage(nodeId, path, payload)
                         .addOnCompleteListener {
@@ -309,6 +314,7 @@ internal class WearCommunicationManager(
                     (owner == null || nodes.none { it.id == owner })) {
                     devicePrefs.edit().putString("owner", node).commit()
                 }
+                if (authorized(node)) applyPhoneLanguage(request.optString("language"))
                 val battery = context.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
                 val reply = org.json.JSONObject().put("id", id).put("watchId", watchId)
                     .put("associated", authorized(node))
@@ -693,6 +699,10 @@ internal class WearCommunicationManager(
         }
     }
 
+    private fun applyPhoneLanguage(requested: String) {
+        if (WatchLanguage.set(context, requested)) updateUI()
+    }
+
     private fun updateUI() {
         if (!displayObserved) return
         val readings = synchronized(recordingLock) {
@@ -708,7 +718,7 @@ internal class WearCommunicationManager(
         val steps = readings.second
 
         val connected = mobileDeviceConnected
-        val connection = context.getString(if (connected) R.string.phone_connected else R.string.phone_disconnected)
+        val connection = WatchLanguage.text(context, if (connected) R.string.phone_connected else R.string.phone_disconnected)
         val state = collectionStatus()
         onDisplayChanged(if (state == CollectionDisplayState.READY || state == CollectionDisplayState.STARTING) {
             WatchDisplay(connection, connected)

@@ -29,6 +29,9 @@ class MainActivity : AppCompatActivity() {
     private var displayActive = false
     private var quitting = false
     private var lastClock: CollectionClockSnapshot? = null
+    private var lastLanguage: String? = null
+
+    private fun text(id: Int, vararg args: Any): String = WatchLanguage.text(this, id, *args)
     private val quitRefresh = object : Runnable {
         override fun run() {
             if (!displayActive || quitting) return
@@ -40,9 +43,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun quitNotice(reason: QuitBlock?): String = when (reason) {
         QuitBlock.ACTIVE, null -> ""
-        QuitBlock.PENDING -> getString(R.string.quit_pending)
-        QuitBlock.CONTROL -> getString(R.string.quit_control)
-        QuitBlock.VERIFY_STOP -> getString(R.string.quit_verify)
+        QuitBlock.PENDING -> text(R.string.quit_pending)
+        QuitBlock.CONTROL -> text(R.string.quit_control)
+        QuitBlock.VERIFY_STOP -> text(R.string.quit_verify)
     }
 
     private fun refreshQuitButton() {
@@ -63,18 +66,21 @@ class MainActivity : AppCompatActivity() {
     private fun refreshCollectionStatus() {
         val snapshot = service?.collectionClockSnapshot()
         binding.collectionClock.render(snapshot)
-        if (lastClock == snapshot) return
+        val language = WatchLanguage.get(this)
+        if (lastClock == snapshot && lastLanguage == language) return
         lastClock = snapshot
+        lastLanguage = language
+        setTextIfChanged(binding.quitPemesaButton, text(R.string.quit_pemesa))
         val state = snapshot?.state
         val seconds = snapshot?.seconds ?: 0L
-        setTextIfChanged(binding.collectionState, getString(when (state) {
+        setTextIfChanged(binding.collectionState, text(when (state) {
             CollectionDisplayState.READY -> R.string.collection_ready
             CollectionDisplayState.STARTING -> R.string.collection_starting
             CollectionDisplayState.RUNNING -> R.string.collection_running
             CollectionDisplayState.PAUSED -> R.string.collection_paused
             CollectionDisplayState.STOPPED -> R.string.collection_stopped
             null -> R.string.collection_unavailable
-        }).uppercase(Locale.getDefault()))
+        }).uppercase(Locale.forLanguageTag(language)))
         binding.collectionState.setTextColor(collectionAccent(state))
         setTextIfChanged(binding.collectionTime, String.format(Locale.ROOT, "%02d:%02d:%02d",
             seconds / 3600, seconds / 60 % 60, seconds % 60))
@@ -90,11 +96,11 @@ class MainActivity : AppCompatActivity() {
         setTextIfChanged(binding.deviceconnectionStatusTv, if (info.connected == null) info.connection else "● ${info.connection}")
         val details = info.participant != null
         setTextIfChanged(binding.participantInfo, if (details) "ID: ${info.participant} · ${info.profession.orEmpty()}" else "")
-        setTextIfChanged(binding.activityInfo, info.activity.orEmpty())
+        setTextIfChanged(binding.activityInfo, displayActivityLabel(info.activity.orEmpty(), WatchLanguage.get(this)))
         setTextIfChanged(binding.heartInfo, info.bpm?.let { "♡ $it BPM" }.orEmpty())
-        setTextIfChanged(binding.stepsInfo, info.steps?.let { getString(R.string.watch_steps_value, it) }.orEmpty())
+        setTextIfChanged(binding.stepsInfo, info.steps?.let { text(R.string.watch_steps_value, it) }.orEmpty())
         setTextIfChanged(binding.lightInfo, info.lux?.let { "$it lux" }.orEmpty())
-        setTextIfChanged(binding.fatigueInfo, info.fatigue?.let { getString(R.string.watch_fatigue_value, it) }.orEmpty())
+        setTextIfChanged(binding.fatigueInfo, info.fatigue?.let { text(R.string.watch_fatigue_value, it) }.orEmpty())
         for (view in listOf(binding.participantInfo, binding.activityInfo, binding.heartInfo, binding.stepsInfo, binding.lightInfo, binding.fatigueInfo)) {
             val visibility = if (details) View.VISIBLE else View.INVISIBLE
             if (view.visibility != visibility) view.visibility = visibility
@@ -128,7 +134,7 @@ class MainActivity : AppCompatActivity() {
             service = null
             refreshQuitButton()
             refreshCollectionStatus()
-            renderDetails(WatchDisplay(getString(R.string.collection_unavailable)))
+            renderDetails(WatchDisplay(text(R.string.collection_unavailable)))
         }
     }
 
@@ -136,12 +142,14 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        refreshCollectionStatus()
+        renderDetails(WatchDisplay(text(R.string.mobile_device_is_connected)))
         // Long labels remain available even on small circular displays.
         for (label in listOf(binding.participantInfo, binding.activityInfo)) {
             label.setOnLongClickListener {
                 if (label.text.isNotBlank()) {
                     androidx.appcompat.app.AlertDialog.Builder(this).setMessage(label.text)
-                        .setPositiveButton(android.R.string.ok, null).show()
+                        .setPositiveButton(text(android.R.string.ok), null).show()
                     true
                 } else false
             }
@@ -206,7 +214,7 @@ class MainActivity : AppCompatActivity() {
         if (bound || !visible) return
         if (Build.VERSION.SDK_INT >= 34 && !hasHeartPermission(this) &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
-            renderDetails(WatchDisplay(getString(R.string.watch_permissions_required)))
+            renderDetails(WatchDisplay(text(R.string.watch_permissions_required)))
             return
         }
         val intent = Intent(this, RecordingService::class.java)
@@ -214,8 +222,8 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.startForegroundService(this, intent)
             bound = bindService(intent, connection, Context.BIND_AUTO_CREATE)
         } catch (error: Exception) {
-            renderDetails(WatchDisplay(getString(R.string.collection_unavailable)))
-            Toast.makeText(this, "PEMESA service unavailable", Toast.LENGTH_LONG).show()
+            renderDetails(WatchDisplay(text(R.string.collection_unavailable)))
+            Toast.makeText(this, text(R.string.notice_service_unavailable), Toast.LENGTH_LONG).show()
         }
     }
 

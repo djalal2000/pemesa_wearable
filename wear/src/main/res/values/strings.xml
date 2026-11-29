@@ -17,4 +17,12 @@
     <string name="watch_steps_value">%1$s steps</string>
     <string name="watch_fatigue_value">Fatigue: %1$s/5</string>
     <string name="watch_permissions_required">Sensor permission required</string>
+    <string name="notice_preparing">Preparing collection</string>
+    <string name="notice_paused">Collection paused</string>
+    <string name="notice_running">Collection in progress</string>
+    <string name="notice_sending">Sending remaining data to InfluxDB</string>
+    <string name="notice_ready">Ready for collection</string>
+    <string name="notice_service_unavailable">PEMESA service unavailable</string>
+    <string name="notice_thermal_critical">PEMESA: critical thermal state. Stop safely and let the watch cool.</string>
+    <string name="notice_thermal_high">PEMESA: watch overheating. Let it cool.</string>
 </resources>
