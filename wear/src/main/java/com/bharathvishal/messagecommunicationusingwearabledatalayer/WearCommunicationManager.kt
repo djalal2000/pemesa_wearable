@@ -105,6 +105,8 @@ class WearCommunicationManager(
         if (refresh) updateUI()
     }
     private var sensorUiScheduled = false
+    @Volatile private var displayObserved = false
+    private val collectionClock = CollectionClock()
     private var studyMetadata = org.json.JSONObject()
     private var recordingGeneration = 0L
 
@@ -599,12 +601,25 @@ class WearCommunicationManager(
             }
 
             "Pause" -> {
-                synchronized(recordingLock) { if (!paused) segmentEnd = android.os.SystemClock.elapsedRealtime(); paused = true; lastStepCount = null; freshSensors.clear(); flushWearableLocked() }
+                synchronized(recordingLock) {
+                    if (!paused) {
+                        segmentEnd = android.os.SystemClock.elapsedRealtime()
+                        collectionClock.pause(segmentEnd)
+                    }
+                    paused = true; lastStepCount = null; freshSensors.clear(); flushWearableLocked()
+                }
                 HealthJournal.add(HealthCode.PAUSE_OK)
             }
 
             "Resume" -> {
-                synchronized(recordingLock) { if (paused) { segmentStart = android.os.SystemClock.elapsedRealtime(); segmentSequence = sequence; segmentEnd = 0L }; paused = false; lastStepCount = null; freshSensors.clear(); hvalue = "0"; lastLightLux = -1f }
+                synchronized(recordingLock) {
+                    if (paused) {
+                        segmentStart = android.os.SystemClock.elapsedRealtime()
+                        collectionClock.resume(segmentStart)
+                        segmentSequence = sequence; segmentEnd = 0L
+                    }
+                    paused = false; lastStepCount = null; freshSensors.clear(); hvalue = "0"; lastLightLux = -1f
+                }
                 HealthJournal.add(HealthCode.RESUME_OK)
             }
 
@@ -645,6 +660,13 @@ class WearCommunicationManager(
             startJob?.isActive == true, reportEnd > 0L)
     }
 
+    internal fun collectionClockSnapshot(): CollectionClockSnapshot = synchronized(recordingLock) {
+        val state = collectionStatus()
+        val seconds = if (state == CollectionDisplayState.READY || state == CollectionDisplayState.STARTING) 0L
+            else collectionClock.elapsed(android.os.SystemClock.elapsedRealtime()) / 1000L
+        CollectionClockSnapshot(state, seconds)
+    }
+
     /** Main-thread snapshot. A paused session and an unconfirmed cleanup also keep the service alive. */
     internal fun serviceState(): RecordingServiceState = synchronized(recordingLock) {
         val active = !stop || sensorTimer != null || sensorListener != null || sensorThread != null
@@ -665,14 +687,27 @@ class WearCommunicationManager(
         return null
     }
 
+    /** No sensor-driven UI work when the watch Activity is not resumed. */
+    internal fun setDisplayObserved(observed: Boolean) {
+        synchronized(recordingLock) {
+            displayObserved = observed
+            if (!observed) {
+                commandHandler.removeCallbacks(sensorUiRefresh)
+                sensorUiScheduled = false
+            }
+        }
+        if (observed) updateUI()
+    }
+
     private fun requestSensorUiRefresh() {
-        if (!sensorUiScheduled) {
+        if (displayObserved && !sensorUiScheduled) {
             sensorUiScheduled = true
             commandHandler.postDelayed(sensorUiRefresh, 1000L)
         }
     }
 
     private fun updateUI() {
+        if (!displayObserved) return
         val readings = synchronized(recordingLock) {
             commandHandler.removeCallbacks(sensorUiRefresh)
             sensorUiScheduled = false
@@ -975,6 +1010,7 @@ class WearCommunicationManager(
                     }
                 }
             }
+            collectionClock.start(android.os.SystemClock.elapsedRealtime())
         }
     }
 
@@ -992,6 +1028,7 @@ class WearCommunicationManager(
                 reportEnd = sessionEpoch + reportDuration
                 reportBatteryEnd = batteryPercent()
             }
+            collectionClock.pause(android.os.SystemClock.elapsedRealtime())
             stop = true; paused = false
             recordingGeneration++
             sensorTimer?.cancel(); sensorTimer = null

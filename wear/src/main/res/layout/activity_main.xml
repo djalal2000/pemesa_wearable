@@ -26,17 +26,12 @@
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/collectionStatusTv"
+            <com.bharathvishal.messagecommunicationusingwearabledatalayer.CollectionClockView
+                android:id="@+id/collectionClock"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="136dp"
                 android:layout_marginTop="4dp"
-                android:gravity="center"
-                android:text="@string/collection_unavailable"
-                android:textColor="@android:color/white"
-                android:textSize="15sp"
-                android:textStyle="bold"
-                android:accessibilityLiveRegion="polite" />
+                android:importantForAccessibility="yes" />
 
             <TextView
                 android:id="@+id/deviceconnectionStatusTv"

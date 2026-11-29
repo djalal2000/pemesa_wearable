@@ -113,18 +113,21 @@ class RecordingService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onUnbind(intent: Intent?): Boolean {
-        observer = null
+        detachDisplay()
         return true
     }
 
     internal fun attachDisplay(listener: (String) -> Unit) {
         observer = listener
-        listener(display)
+        if (foreground) manager.setDisplayObserved(true) else listener(display)
     }
 
-    internal fun detachDisplay() { observer = null }
+    internal fun detachDisplay() {
+        observer = null
+        manager.setDisplayObserved(false)
+    }
 
-    internal fun collectionStatus(): CollectionDisplayState = manager.collectionStatus()
+    internal fun collectionClockSnapshot(): CollectionClockSnapshot = manager.collectionClockSnapshot()
 
     internal fun quitBlockReason(): QuitBlock? = manager.quitBlockReason()
 

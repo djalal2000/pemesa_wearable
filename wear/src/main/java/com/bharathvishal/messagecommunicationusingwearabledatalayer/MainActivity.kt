@@ -10,7 +10,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.View
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
@@ -24,10 +23,11 @@ class MainActivity : AppCompatActivity() {
     private var bound = false
     private var requestedPermissions = false
     private var visible = false
+    private var displayActive = false
     private var quitting = false
     private val quitRefresh = object : Runnable {
         override fun run() {
-            if (!visible || quitting) return
+            if (!displayActive || quitting) return
             refreshQuitButton()
             refreshCollectionStatus()
             binding.root.postDelayed(this, 1000L)
@@ -50,23 +50,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshCollectionStatus() {
-        val state = service?.collectionStatus()
-        val label = when (state) {
-            CollectionDisplayState.READY -> R.string.collection_ready
-            CollectionDisplayState.STARTING -> R.string.collection_starting
-            CollectionDisplayState.RUNNING -> R.string.collection_running
-            CollectionDisplayState.PAUSED -> R.string.collection_paused
-            CollectionDisplayState.STOPPED -> R.string.collection_stopped
-            null -> R.string.collection_unavailable
+        binding.collectionClock.render(service?.collectionClockSnapshot())
+    }
+
+    private fun observeDisplay() {
+        if (!displayActive) return
+        service?.attachDisplay { text ->
+            if (displayActive) {
+                binding.deviceconnectionStatusTv.visibility = View.VISIBLE
+                if (binding.deviceconnectionStatusTv.text.toString() != text)
+                    binding.deviceconnectionStatusTv.text = text
+                refreshCollectionStatus()
+                refreshQuitButton()
+            }
         }
-        val color = when (state) {
-            CollectionDisplayState.RUNNING -> "#A8E6A3"
-            CollectionDisplayState.PAUSED, CollectionDisplayState.STARTING -> "#FFD18A"
-            CollectionDisplayState.STOPPED -> "#FF9FA6"
-            else -> "#FFFFFF"
-        }
-        binding.collectionStatusTv.setText(label)
-        binding.collectionStatusTv.setTextColor(android.graphics.Color.parseColor(color))
     }
 
     private val connection = object : ServiceConnection {
@@ -74,12 +71,10 @@ class MainActivity : AppCompatActivity() {
             if (!visible) return
             val owner = (binder as RecordingService.LocalBinder).service
             service = owner
-            refreshQuitButton()
-            owner.attachDisplay { text ->
-                binding.deviceconnectionStatusTv.visibility = View.VISIBLE
-                binding.deviceconnectionStatusTv.text = text
-                refreshCollectionStatus()
+            if (displayActive) {
                 refreshQuitButton()
+                refreshCollectionStatus()
+                observeDisplay()
             }
         }
 
@@ -95,9 +90,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        // Keep the watch display awake only while PEMESA is visible.
-        // The foreground service owns acquisition and communication in the background.
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Respect the system screen timeout; acquisition belongs to the foreground service.
         binding.quitPemesaButton.setOnClickListener {
             val owner = service ?: return@setOnClickListener
             val reason = owner.quitIfIdle()
@@ -128,12 +121,14 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         visible = true
-        binding.root.removeCallbacks(quitRefresh)
-        binding.root.post(quitRefresh)
     }
 
     override fun onResume() {
         super.onResume()
+        displayActive = true
+        observeDisplay()
+        binding.root.removeCallbacks(quitRefresh)
+        binding.root.post(quitRefresh)
         val permissions = buildList {
             add(heartPermission())
             if (Build.VERSION.SDK_INT >= 29) add(Manifest.permission.ACTIVITY_RECOGNITION)
@@ -165,6 +160,13 @@ class MainActivity : AppCompatActivity() {
             binding.deviceconnectionStatusTv.text = "Unable to start PEMESA service. Open the app and check permissions."
             Toast.makeText(this, "PEMESA service unavailable", Toast.LENGTH_LONG).show()
         }
+    }
+
+    override fun onPause() {
+        displayActive = false
+        binding.root.removeCallbacks(quitRefresh)
+        service?.detachDisplay()
+        super.onPause()
     }
 
     override fun onStop() {
