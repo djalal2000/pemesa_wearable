@@ -894,7 +894,8 @@ class WearCommunicationManager(
                 fatigueLevel = fatigueLevel, epochMillis = eventTime, sessionId = sessionId, watchId = watchId
             )
             val first = pendingWearable.size == 0
-            if (pendingWearable.add(data)) flushWearableLocked()
+            val full = pendingWearable.add(data)
+            if (flushWearableImmediately(full, fatigueLevel != null)) flushWearableLocked()
             else if (first) commandHandler.postDelayed(wearableFlush, 1000L)
         }
     }

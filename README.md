@@ -160,6 +160,8 @@ Connect the Wear OS watch to Android normally and open PEMESA on both devices. P
 
 The watch can continue an active recording if the phone disconnects while the watch application remains running. The last confirmed activity label is retained until a new annotation is received.
 
+Fatigue ratings are queued immediately when the slider is released and the watch receives a changed value, without waiting for the wearable batching timer. The same FIFO writer and retry policy apply; an existing pending write may still delay delivery.
+
 During Internet outages, pending measurements are buffered in RAM. The activity queue holds up to 32 waiting batches, and the wearable queue is limited to 2,048 pending records. Each in-flight batch has a five-minute retry budget. Data may be lost if buffers fill, retries fail, or the watch process stops.
 
 Stop confirms acquisition has ended and partial batches have been queued, not that all measurements have reached InfluxDB. No raw measurement data are permanently stored by the application on the watch. The phone saves verified session reports in Settings > History. Pending reports refresh when the watch is available. Select one or more reports (or Select all), then download the selection in a single UTF-8 TXT file or delete the selected local reports without affecting InfluxDB. Diagnostics runs automatically and offers Copy report and Clear; clearing the watch journal requires a connected watch configured by this phone.

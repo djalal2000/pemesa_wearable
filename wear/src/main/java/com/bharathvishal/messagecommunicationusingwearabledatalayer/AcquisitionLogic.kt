@@ -116,3 +116,7 @@ internal fun acquisitionFullyStopped(stopped: Boolean, paused: Boolean, timerRun
                                      startPending: Boolean, inertialBuffered: Int, wearableBuffered: Int): Boolean =
     stopped && !paused && !timerRunning && !listenerRegistered && !sensorThreadAttached &&
         !startPending && inertialBuffered == 0 && wearableBuffered == 0
+
+/** User-entered fatigue is an event, not a periodic sensor batch. */
+internal fun flushWearableImmediately(batchFull: Boolean, fatigueEvent: Boolean): Boolean =
+    batchFull || fatigueEvent
