@@ -148,17 +148,9 @@ In **Settings > InfluxDB**, enter the HTTPS server URL, organization, activity b
 
 Inertial samples retain their acquisition timestamp, activity label, participant identifier, session identifier, watch identifier, and sequence number.
 
-**Private Windows test build:** from the project root, run `powershell -NoProfile -ExecutionPolicy Bypass -File .\build-private-apks.ps1`. Enter the server URL, organization and a dedicated write-only token (masked input). The script builds both debug APKs locally and copies them into the ignored `build/private-apks/` directory. The activity and wearable buckets default to `activity` and `wearable`. The script does not upload artifacts or commit credentials. Existing saved server settings are not overwritten by the prefilled defaults. Use Edit configuration if necessary. Install both APKs from the same build, open PEMESA on the watch and press Save in InfluxDB. Do not publish the private APKs or build outputs.
+**Experimental build:** the phone APK prefills the institutional HTTPS server, organization, API token and default buckets (`activity` and `wearable`). No extra build script or environment variables are required. Build both modules with Android Studio or run `gradlew.bat :app:assembleDebug :wear:assembleDebug` on Windows. Install both APKs from the same build and confirm InfluxDB, Sensors and Acquisition separately. Existing saved server settings are not overwritten by the defaults.
 
-The active API token is encrypted using Android Keystore-backed encryption. To prefill the InfluxDB form for a controlled internal build, add these values to the ignored root `local.properties` (or set the same environment variables before compiling):
-
-```properties
-PEMESA_INFLUX_URL=https://your-server
-PEMESA_INFLUX_ORG=your-organization
-PEMESA_INFLUX_TOKEN=your-write-only-token
-```
-
-The default is restricted to the configured HTTPS URL and organization. Save the form once to confirm the settings. The default build prefills the institutional URL and organization, with buckets `activity` and `wearable`. The API token is never included in the public build; enter it manually or supply it locally for a private build. Existing saved server settings remain unchanged. Never commit real tokens. A token included in an APK is extractable even if masked in the UI; use this option only for controlled internal APK distribution with a dedicated, restricted write token. Public APKs should omit it and use separate credentials or a backend.
+The active API token is encrypted using Android Keystore-backed encryption once saved on the phone. The compiled default token is extractable from the APK and visible in the public repository. Use only a restricted experimental write token and avoid distributing APKs with production credentials.
 
 ### Watch detection
 
