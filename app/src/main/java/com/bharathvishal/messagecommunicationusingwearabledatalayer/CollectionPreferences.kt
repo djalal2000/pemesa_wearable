@@ -168,10 +168,6 @@ internal class CollectionPreferences(context: Context) {
         ServerHistorySuggestions(SERVER_HISTORY_FIELDS.associateWith { historyField(json, it) })
     }
 
-    fun clearServerHistory(): Boolean = synchronized(configLock) {
-        prefs.edit().remove("server_history").commit()
-    }
-
     fun saveServer(url: String, org: String, activity: String, wearable: String, token: String,
                    hz: Int? = null, interval: Int? = null, sensors: Set<String>? = null): Boolean = synchronized(configLock) { runCatching {
         val frequency = hz ?: this.hz

@@ -39,6 +39,13 @@ internal fun validSessionReport(data: JSONObject): Boolean = runCatching {
     true
 }.getOrDefault(false)
 
+/** Return exactly the requested reports in history order, or reject a stale selection. */
+internal fun <T> exactReportSelection(items: List<T>, ids: Set<String>, idOf: (T) -> String): List<T>? {
+    if (ids.isEmpty()) return null
+    val matches = items.filter { idOf(it) in ids }
+    return matches.takeIf { it.size == ids.size && it.map(idOf).toSet() == ids }
+}
+
 /** Human-readable UTF-8 session report. No raw measurements or credentials. */
 internal fun sessionReportsText(reports: List<SessionReport>): String = buildString {
     appendLine("PEMESA — Collection reports")
@@ -160,8 +167,8 @@ internal fun SessionHistoryPanel(language: String) {
                 try {
                     val ok = withContext(Dispatchers.IO) {
                         val ids = selection.split(',').toSet()
-                        val reports = history.list().filter { it.id in ids }
-                        if (reports.isEmpty() || reports.size != ids.size) false
+                        val reports = exactReportSelection(history.list(), ids) { it.id }
+                        if (reports == null) false
                         else runCatching {
                             val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Cannot open export")
                             stream.use {
