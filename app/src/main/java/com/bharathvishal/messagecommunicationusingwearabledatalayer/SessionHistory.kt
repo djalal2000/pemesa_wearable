@@ -104,8 +104,10 @@ internal class SessionHistory(context: Context) {
         prefs.edit().putString(id, JSONObject().put("node", node).put("report", data).toString()).commit()
     }
 
-    fun delete(id: String): Boolean = synchronized(lock) { prefs.edit().remove(id).commit() }
-    fun clear(): Boolean = synchronized(lock) { prefs.edit().clear().commit() }
+    fun deleteSelected(ids: Set<String>): Boolean = synchronized(lock) {
+        if (ids.isEmpty()) return@synchronized false
+        prefs.edit().apply { ids.forEach { remove(it) } }.commit()
+    }
 }
 
 private suspend fun refreshSessionReport(context: Context, item: SessionReport): JSONObject? = withContext(Dispatchers.IO) {
@@ -143,10 +145,11 @@ internal fun SessionHistoryPanel(language: String) {
     fun t(en: String, fr: String) = if (language == AppLanguage.FRENCH) fr else en
     var items by remember { mutableStateOf(emptyList<SessionReport>()) }
     var busy by remember { mutableStateOf(false) }
-    var target by remember { mutableStateOf<String?>(null) }
+    var target by remember { mutableStateOf<Set<String>?>(null) }
+    var selectedIds by remember { mutableStateOf(emptySet<String>()) }
     var notice by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf(setOf<String>()) }
-    // Keep only the selection in saved state; load the actual report from local storage.
+    // Store the exact selected IDs across the document picker; never export newly added reports.
     var exportTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         val selection = exportTarget
@@ -156,8 +159,9 @@ internal fun SessionHistoryPanel(language: String) {
             scope.launch {
                 try {
                     val ok = withContext(Dispatchers.IO) {
-                        val reports = history.list().filter { selection == "all" || it.id == selection }
-                        if (reports.isEmpty()) false
+                        val ids = selection.split(',').toSet()
+                        val reports = history.list().filter { it.id in ids }
+                        if (reports.isEmpty() || reports.size != ids.size) false
                         else runCatching {
                             val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Cannot open export")
                             stream.use {
@@ -172,11 +176,11 @@ internal fun SessionHistoryPanel(language: String) {
         }
     }
 
-    fun export(selection: String) {
-        if (busy || exportTarget != null) return
-        exportTarget = selection
+    fun export(selection: Set<String>) {
+        if (busy || exportTarget != null || selection.isEmpty()) return
+        exportTarget = selection.sorted().joinToString(",")
         notice = ""
-        val filename = if (selection == "all") "PEMESA_collectes.txt" else "PEMESA_collecte_$selection.txt"
+        val filename = if (selection.size == 1) "PEMESA_collecte_${selection.first()}.txt" else "PEMESA_collectes_selection.txt"
         try { exportLauncher.launch(filename) }
         catch (_: Exception) {
             exportTarget = null
@@ -184,7 +188,10 @@ internal fun SessionHistoryPanel(language: String) {
         }
     }
 
-    suspend fun reload() { items = withContext(Dispatchers.IO) { history.list() } }
+    suspend fun reload() {
+        items = withContext(Dispatchers.IO) { history.list() }
+        selectedIds = selectedIds.intersect(items.map { it.id }.toSet())
+    }
     suspend fun refresh() {
         busy = true
         try {
@@ -202,6 +209,25 @@ internal fun SessionHistoryPanel(language: String) {
     LaunchedEffect(history) { refresh() }
 
     if (items.isEmpty() && !busy) Text(t("No completed sessions", "Aucune collecte terminée"))
+    val actionsEnabled = !busy && exportTarget == null
+    if (items.isNotEmpty()) {
+        val allIds = items.map { it.id }.toSet()
+        val allSelected = selectedIds == allIds
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Checkbox(checked = allSelected, enabled = actionsEnabled, onCheckedChange = { checked ->
+                selectedIds = if (checked) allIds else emptySet()
+            })
+            Text(t("Select all", "Tout sélectionner"), Modifier.weight(1f))
+            Text("${selectedIds.size}/${items.size}", style = MaterialTheme.typography.labelMedium)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(modifier = Modifier.weight(1f), enabled = actionsEnabled && selectedIds.isNotEmpty(),
+                onClick = { export(selectedIds) }) { Text(t("Download .txt", "Télécharger .txt")) }
+            OutlinedButton(modifier = Modifier.weight(1f), enabled = actionsEnabled && selectedIds.isNotEmpty(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                onClick = { target = selectedIds.toSet() }) { Text(t("Delete", "Supprimer")) }
+        }
+    }
     for (item in items) {
         val data = item.data
         val duration = data.getLong("durationMs") / 1000L
@@ -220,18 +246,20 @@ internal fun SessionHistoryPanel(language: String) {
         Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
             modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(DateFormat.getDateTimeInstance().format(Date(data.getLong("startedAt"))),
-                    style = MaterialTheme.typography.titleMedium)
-                Text(status, color = statusColor)
-                Text(t("Session duration: ", "Durée totale : ") + time)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = {
-                        expanded = if (item.id in expanded) expanded - item.id else expanded + item.id
-                    }) { Text(if (item.id in expanded) t("Hide details", "Masquer") else t("Details", "Détails")) }
-                    TextButton(enabled = !busy, onClick = { target = item.id }) { Text(t("Delete", "Supprimer")) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(checked = item.id in selectedIds, enabled = actionsEnabled, onCheckedChange = { checked ->
+                        selectedIds = if (checked) selectedIds + item.id else selectedIds - item.id
+                    })
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(DateFormat.getDateTimeInstance().format(Date(data.getLong("startedAt"))),
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(status, color = statusColor, style = MaterialTheme.typography.bodySmall)
+                        Text(t("Duration: ", "Durée : ") + time)
+                    }
                 }
-                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && exportTarget == null,
-                    onClick = { export(item.id) }) { Text(t("Download .txt", "Télécharger .txt")) }
+                TextButton(onClick = {
+                    expanded = if (item.id in expanded) expanded - item.id else expanded + item.id
+                }) { Text(if (item.id in expanded) t("Hide details", "Masquer") else t("Details", "Détails")) }
                 if (item.id in expanded) {
                     Text(t("Session ID: ", "ID de session : ") + item.id, style = MaterialTheme.typography.bodySmall)
                     Text(t("Target frequency: ", "Fréquence demandée : ") + data.getLong("hz") + " Hz")
@@ -247,18 +275,13 @@ internal fun SessionHistoryPanel(language: String) {
         }
     }
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { scope.launch { refresh() } }) {
+    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = actionsEnabled, onClick = { scope.launch { refresh() } }) {
         Text(t("Refresh reports", "Actualiser les bilans"))
-    }
-    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && exportTarget == null && items.isNotEmpty(),
-        onClick = { export("all") }) { Text(t("Download all (.txt)", "Tout télécharger (.txt)")) }
-    TextButton(enabled = !busy && items.isNotEmpty(), onClick = { target = "all" }) {
-        Text(t("Delete all reports", "Supprimer tous les bilans"))
     }
     if (notice.isNotBlank()) Text(notice, style = MaterialTheme.typography.bodySmall)
     target?.let { selected ->
         AlertDialog(onDismissRequest = { target = null },
-            title = { Text(if (selected == "all") t("Delete all reports?", "Supprimer tous les bilans ?") else t("Delete this report?", "Supprimer ce bilan ?")) },
+            title = { Text(t("Delete selected reports (${selected.size})?", "Supprimer la sélection (${selected.size}) ?")) },
             text = { Text(t("Only local reports will be removed. InfluxDB data will remain unchanged.",
                 "Seuls les bilans locaux seront supprimés. Les données InfluxDB resteront inchangées.")) },
             confirmButton = { TextButton(onClick = {
@@ -266,7 +289,11 @@ internal fun SessionHistoryPanel(language: String) {
                 busy = true
                 scope.launch {
                     try {
-                        val ok = withContext(Dispatchers.IO) { if (selected == "all") history.clear() else history.delete(selected) }
+                        val ok = withContext(Dispatchers.IO) { history.deleteSelected(selected) }
+                        if (ok) {
+                            selectedIds = selectedIds - selected
+                            expanded = expanded - selected
+                        }
                         reload()
                         notice = if (ok) t("Reports deleted", "Suppression effectuée") else t("Deletion failed", "Échec de la suppression")
                     } finally { busy = false }
