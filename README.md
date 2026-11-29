@@ -148,7 +148,7 @@ In **Settings > InfluxDB**, enter the HTTPS server URL, organization, activity b
 
 Inertial samples retain their acquisition timestamp, activity label, participant identifier, session identifier, watch identifier, and sequence number.
 
-**Experimental build:** the phone APK prefills the institutional HTTPS server, organization, API token and default buckets (`activity` and `wearable`). No extra build script or environment variables are required. Build both modules with Android Studio or run `gradlew.bat :app:assembleDebug :wear:assembleDebug` on Windows. Install both APKs from the same build and confirm InfluxDB, Sensors and Acquisition separately. Existing saved server settings are not overwritten by the defaults.
+**Experimental build:** the phone APK prefills the institutional HTTPS server, organization, API token and default buckets (`activity` and `wearable`). No extra build script or environment variables are required. Build both modules with Android Studio or run `gradlew.bat :app:assembleDebug :wear:assembleDebug` on Windows. Install both APKs from the same build and confirm InfluxDB, Sensors and Acquisition separately. Existing saved server settings are not overwritten by the defaults. The API token remains prefilled after Save and when reopening the settings; it is masked by default and can be revealed with the eye icon. Only the active encrypted token is restored; it is not copied to a different destination.
 
 The active API token is encrypted using Android Keystore-backed encryption once saved on the phone. The compiled default token is extractable from the APK and visible in the public repository. Use only a restricted experimental write token and avoid distributing APKs with production credentials.
 

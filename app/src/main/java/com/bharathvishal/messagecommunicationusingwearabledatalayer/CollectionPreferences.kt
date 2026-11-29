@@ -133,6 +133,12 @@ internal class CollectionPreferences(context: Context) {
             Base64.encodeToString(cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
     }
     private fun decrypt(): String = decryptValue(requireNotNull(prefs.getString("token", null)))
+
+    /** Read the active credential for the settings form only. Never store it in UI saved state. */
+    fun activeTokenForSettings(): String? = synchronized(configLock) {
+        if (!custom || !hasToken) null
+        else runCatching { decrypt().takeIf { it.isNotBlank() } }.getOrNull()
+    }
     private fun decryptValue(encoded: String): String {
         val parts = encoded.split(":")
         require(parts.size == 2)

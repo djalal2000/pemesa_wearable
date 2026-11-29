@@ -57,6 +57,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
             org.trim().isNotBlank() && org.trim() == BuildConfig.PEMESA_INFLUX_ORG)
             BuildConfig.PEMESA_INFLUX_TOKEN else ""
     var token by remember { mutableStateOf(if (prefs.hasToken) "" else defaultToken(url, org)) }
+    var savedCredential by remember { mutableStateOf("") }
     var savedToken by remember { mutableStateOf(prefs.hasToken) }
     var savedTarget by remember { mutableStateOf(ServerTarget(prefs.url, prefs.organization, prefs.activity, prefs.wearable)) }
     var history by remember { mutableStateOf(ServerHistorySuggestions()) }
@@ -70,7 +71,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     var remoteIssues by remember { mutableStateOf<Map<String, InfluxFieldIssue>>(emptyMap()) }
     val scope = rememberCoroutineScope()
     val target = ServerTarget(url.trim(), org.trim(), activity.trim(), wearable.trim())
-    val canKeepToken = savedToken && target == savedTarget
+    val canKeepToken = savedToken && savedCredential.isNotBlank() && target == savedTarget
     val draftIssues = influxDraftIssues(target.url, target.org, target.activity, target.wearable, canKeepToken || token.isNotBlank())
     val validDraft = draftIssues.isEmpty()
     fun fieldError(key: String): String? = when (draftIssues[key] ?: remoteIssues[key]) {
@@ -89,21 +90,22 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     }
     fun clearFieldIssues() { remoteIssues = emptyMap(); notice = "" }
     val confirmed = !busy && !editing && custom && current?.result == "CONFIRMED"
-    fun reloadDraft() {
+    suspend fun reloadDraft() {
         custom = prefs.custom
-        savedToken = prefs.hasToken
+        savedCredential = withContext(Dispatchers.IO) { prefs.activeTokenForSettings().orEmpty() }
+        savedToken = savedCredential.isNotBlank()
         savedTarget = ServerTarget(prefs.url, prefs.organization, prefs.activity, prefs.wearable)
         url = if (custom) prefs.url else BuildConfig.PEMESA_INFLUX_URL
         org = if (custom) prefs.organization else BuildConfig.PEMESA_INFLUX_ORG
         activity = prefs.activity; wearable = prefs.wearable
-        token = if (savedToken) "" else defaultToken(url, org)
+        token = if (custom) savedCredential else defaultToken(url, org)
         tokenVisible = false
     }
     fun destinationChanged() {
         clearFieldIssues()
         tokenVisible = false
         val destination = ServerTarget(url.trim(), org.trim(), activity.trim(), wearable.trim())
-        token = if (savedToken && destination == savedTarget) "" else defaultToken(url, org)
+        token = if (savedToken && destination == savedTarget) savedCredential else defaultToken(url, org)
     }
     suspend fun refreshConfirmation() {
         current = try { ConfigurationSync.inspectLocal(context, ConfigSection.SERVER) }
@@ -112,6 +114,8 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     }
     LaunchedEffect(Unit) {
         try {
+            reloadDraft()
+            if (custom && !savedToken) editing = true
             history = withContext(Dispatchers.IO) { prefs.serverHistory() }
             refreshConfirmation()
         } finally { busy = false }
@@ -150,27 +154,33 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
         ConfigField(org, { org = it; destinationChanged() }, t("Organization", "Organisation"), !busy, history.fields["org"].orEmpty(), historyLabel, fieldError("org"))
         ConfigField(activity, { activity = it; destinationChanged() }, t("Activity bucket", "Bucket activité"), !busy, history.fields["activity"].orEmpty(), historyLabel, fieldError("activity"))
         ConfigField(wearable, { wearable = it; destinationChanged() }, t("Wearable bucket", "Bucket montre"), !busy, history.fields["wearable"].orEmpty(), historyLabel, fieldError("wearable"))
-        OutlinedTextField(token, { token = it; clearFieldIssues() }, label = { Text("API Token") }, singleLine = true,
-            isError = fieldError("token") != null,
-            visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            enabled = !busy,
-            trailingIcon = {
-                IconButton(enabled = !busy, onClick = { tokenVisible = !tokenVisible }) {
-                    Icon(if (tokenVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                        contentDescription = if (tokenVisible) t("Hide token", "Masquer le jeton") else t("Show token", "Afficher le jeton"))
-                }
-            },
-            supportingText = { Text(fieldError("token") ?: if (canKeepToken) t("Leave blank to keep saved token", "Laisser vide pour conserver le jeton")
-                else if (token.isNotBlank() && token == defaultToken(url, org)) t("Default write token (masked)", "Jeton d’écriture par défaut (masqué)")
-                else t("Write token required for this destination", "Jeton d’écriture requis pour cette destination")) },
-            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
     } else {
         ConfigSummaryLine(t("Server URL", "URL du serveur"), url)
         ConfigSummaryLine(t("Organization", "Organisation"), org)
         ConfigSummaryLine(t("Activity bucket", "Bucket activité"), activity)
         ConfigSummaryLine(t("Wearable bucket", "Bucket montre"), wearable)
-        ConfigSummaryLine("API Token", if (savedToken) t("Configured (hidden)", "Configuré (masqué)") else t("Not configured", "Non configuré"))
     }
+    // Always display the actual active token, masked unless the user taps the eye.
+    OutlinedTextField(token, { token = it; clearFieldIssues() },
+        label = { Text("API Token") }, singleLine = true,
+        readOnly = !editing, isError = editing && fieldError("token") != null,
+        visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
+        enabled = !busy,
+        trailingIcon = {
+            IconButton(enabled = !busy, onClick = { tokenVisible = !tokenVisible }) {
+                Icon(if (tokenVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                    contentDescription = if (tokenVisible) t("Hide token", "Masquer le jeton") else t("Show token", "Afficher le jeton"))
+            }
+        },
+        supportingText = {
+            val error = if (editing) fieldError("token") else null
+            if (error != null) Text(error)
+            else if (token.isNotBlank()) Text(
+                if (token == savedCredential && savedToken) t("Saved token", "Jeton enregistré")
+                else if (token == defaultToken(url, org)) t("Default token", "Jeton par défaut")
+                else t("API token", "Jeton API"))
+        },
+        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
     val buttonColor = if (confirmed) Color(0xFF287A42) else Color(0xFFC66A16)
     Button(modifier = Modifier.fillMaxWidth(),
         enabled = !busy && (if (editing) validDraft else custom && savedToken && !confirmed),
@@ -201,7 +211,6 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
                         if (issues.isNotEmpty()) {
                             // Keep the editable form open, and show only field-level hints.
                             editing = true
-                            if (saveDraft) token = draftToken
                             notice = ""
                         } else {
                             notice = if (result == ConfigSyncResult.CONFIRMED) t("Watch and InfluxDB confirmed.", "Montre et InfluxDB confirmés.")
@@ -221,11 +230,19 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
     if (!editing) {
         OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
-            reloadDraft(); editing = true; clearFieldIssues()
+            busy = true
+            scope.launch {
+                try { reloadDraft(); editing = true; clearFieldIssues() }
+                finally { busy = false }
+            }
         }) { Text(t("Edit configuration", "Modifier la configuration")) }
     } else if (custom) {
         OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
-            reloadDraft(); editing = false; clearFieldIssues()
+            busy = true
+            scope.launch {
+                try { reloadDraft(); editing = !savedToken; clearFieldIssues() }
+                finally { busy = false }
+            }
         }) { Text(t("Cancel changes", "Annuler les modifications")) }
     }
     if (notice.isNotBlank()) Text(notice)
@@ -251,6 +268,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
                     val ok = withContext(Dispatchers.IO) { prefs.resetServer() }
                     if (ok) {
                         reloadDraft()
+                        editing = true
                         notice = t("Server settings cleared on phone. Press Save after entering new settings.", "Paramètres effacés sur le téléphone. Appuyez sur Enregistrer après avoir saisi les nouveaux réglages.")
                         refreshConfirmation()
                     } else notice = t("Reset failed", "Échec de la réinitialisation")
