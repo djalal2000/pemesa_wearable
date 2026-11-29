@@ -2,7 +2,6 @@ package com.bharathvishal.messagecommunicationusingwearabledatalayer
 
 import android.content.Context
 import android.util.Log
-import android.widget.Toast
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.*
 import kotlinx.coroutines.CancellationException
@@ -25,7 +24,6 @@ internal data class InfluxWriteStatus(
 
 class WearableCommunicator(
     private val context: Context,
-    private val onMessageReceivedCallback: (String) -> Unit,
     private val onWearableConnected: (Boolean, Boolean) -> Unit
 ) : MessageClient.OnMessageReceivedListener {
 
@@ -38,7 +36,6 @@ class WearableCommunicator(
     private val connectionTimeoutMs = 7000L
 
     private val APP_OPEN_WEARABLE_PAYLOAD_PATH = "/APP_OPEN_WEARABLE_PAYLOAD"
-    private val MESSAGE_ITEM_RECEIVED_PATH = "/message-item-received"
     // PEMESA_WATCH_BATTERY_V1
     private val WATCH_BATTERY_PATH = "/pemesa/watch-battery"
     var onWatchBatteryLevel: ((Int?) -> Unit)? = null
@@ -229,29 +226,6 @@ class WearableCommunicator(
         }
     }
 
-    fun sendMessage(message: String) {
-        val nodeId = lastNodeId?.takeIf { it == registry.target }
-        if (nodeId == null) {
-            Log.w("WearableSend", "❌ Aucun noeud disponible pour l'envoi : $message")
-            Toast.makeText(context, context.localized("No watch connected"), Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        val payload = message.toByteArray()
-        Log.d("WearableSend", "📤 Envoi du message : $message à $nodeId")
-
-        Wearable.getMessageClient(context)
-            .sendMessage(nodeId, MESSAGE_ITEM_RECEIVED_PATH, payload)
-            .addOnCompleteListener {
-                if (it.isSuccessful) {
-                    Log.d("WearableSend", "✅ Message envoyé avec succès à $nodeId : $message")
-                } else {
-                    Log.e("WearableSend", "❌ Échec de l'envoi du message à $nodeId : $message", it.exception)
-                    Toast.makeText(context, context.localized("Failed to send message"), Toast.LENGTH_SHORT).show()
-                }
-            }
-    }
-
     fun registerListeners() {
         listenerRegistration = Wearable.getMessageClient(context).addListener(this)
         Log.d("WearableListener", "📡 Listener enregistré pour les messages")
@@ -288,9 +262,6 @@ class WearableCommunicator(
             }
             influxStatusPath, influxEventPath -> receiveInfluxStatus(event, message)
             commandAckPath -> receiveCommandAck(event, message)
-            MESSAGE_ITEM_RECEIVED_PATH -> {
-                if (event.sourceNodeId == lastNodeId && event.sourceNodeId == registry.target) onMessageReceivedCallback(message)
-            }
             else -> {
                 Log.w("WearableReceive", "⚠️ Message reçu avec un chemin inconnu : ${event.path}")
             }

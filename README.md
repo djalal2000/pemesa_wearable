@@ -80,13 +80,13 @@ Open PEMESA on both devices, grant the required sensor permissions on the watch,
 - Real-time activity annotation and fatigue assessment (0–5).
 - Smartwatch association, sensor selection, and acquisition settings. All signals are disabled by default on a fresh installation; Enable all selects available signals, and Disable all clears the selection. Save confirms the settings on the watch. Start requires at least one selected signal. Existing saved selections are retained.
 - InfluxDB configuration, connection monitoring, and technical diagnostics.
-- Collection history with per-session reports, TXT export, and local deletion.
+- Collection history with per-session reports, TXT export, and local deletion. New reports include participant ID, selected and activated signals, target frequency, batch interval, timer samples and transmission counts. Older reports show unavailable fields as not recorded.
 - English and French interfaces.
 
 #### Main Interfaces
 
 - **Home Screen:** enter the participant identifier and select the profession.
-- **Control Screen:** control acquisition, annotate activities, and update fatigue ratings.
+- **Control Screen:** control acquisition, annotate activities, and update fatigue ratings. Refresh checks connectivity, battery, write status and the watch configuration revision without modifying the collection.
 - **Settings:** manage watches, server credentials, sensors, acquisition, activity labels, and diagnostics.
 
 ### Wear OS Application
@@ -95,7 +95,7 @@ Open PEMESA on both devices, grant the required sensor permissions on the watch,
 - Collects selected sensor signals and annotates inertial samples at acquisition time.
 - Buffers pending measurements in RAM and retries transient transmission failures.
 - Monitors device thermal status.
-- A foreground service continues acquisition and receives commands with the watch screen off, including while idle. The watch display stays awake while PEMESA is visible; in the background the screen can sleep normally. There is no automatic idle shutdown. Use Quit PEMESA to close the service when no collection, pending transmission or unverified Stop prevents it. The operating system may still terminate the service.
+- A foreground service continues acquisition and receives commands with the watch screen off, including while idle. The circular collection clock shows active elapsed time (excluding pauses) in hours, minutes and seconds. It updates at most once per changed second or state, respects the system screen timeout, and stops graphical updates when the Activity is not resumed. There is no automatic idle shutdown. Use Quit PEMESA to close the service when no collection, pending transmission or unverified Stop prevents it. The operating system may still terminate the service.
 
 #### Motion Sensors
 
@@ -139,7 +139,7 @@ The watch sends measurements directly to InfluxDB over HTTPS.
 
 ### InfluxDB Configuration
 
-In **Settings > InfluxDB**, enter the HTTPS server URL, organization, activity bucket, wearable bucket, and API write token. Select **Save**. The button turns green only after the selected watch confirms the stored revision and receives HTTP 204 responses to authenticated empty-body write requests using the configured URL, organization, token and both InfluxDB buckets. No measurement points are inserted. Incorrect URLs, organizations, credentials, denied permissions, missing buckets and network failures leave InfluxDB unconfirmed. Start repeats the check before starting sensors. Older server confirmations must be renewed. Invalid or suspect fields show a short inline error below the field; ambiguous authorization errors identify the fields to check without claiming a unique cause. Use Save separately in InfluxDB, Sensors and Acquisition, even when the defaults are unchanged. Each section turns green only after its own successful Save; changing a section invalidates only its own confirmation. InfluxDB must be configured first. All three sections must be confirmed before Start. Configuration is confirmed only by an explicit Save; Start checks the confirmed revision and the watch validates its stored version and digest, without transferring settings again. After updating from an older version, press Save in each of the three sections to establish separate confirmation receipts. To check server access before recording, open **Settings > Diagnostics**.
+In **Settings > InfluxDB**, enter the HTTPS server URL, organization, activity bucket, wearable bucket, and API write token. Select **Save**. The button turns green only after the selected watch confirms the stored revision and receives HTTP 204 responses to authenticated empty-body write requests using the configured URL, organization, token and both InfluxDB buckets. No measurement points are inserted. Incorrect URLs, organizations, credentials, denied permissions, missing buckets and network failures leave InfluxDB unconfirmed. Start repeats the check before starting sensors. Older server confirmations must be renewed. Invalid or suspect fields show a short inline error below the field; ambiguous authorization errors identify the fields to check without claiming a unique cause. Use Save separately in InfluxDB, Sensors and Acquisition, even when the defaults are unchanged. Each section turns green only after its own successful Save; changing a section invalidates only its own confirmation. InfluxDB must be configured first. All three sections must be confirmed before Start. Configuration is confirmed only by an explicit Save; Start checks the confirmed revision and the watch validates its stored version and digest, without transferring settings again. After updating from an older version, press Save in each of the three sections to establish separate confirmation receipts. Restore defaults fills the server form with the compiled defaults; press Save to confirm them. To check server access before recording, open **Settings > Diagnostics**.
 
 | Default bucket | Measurements |
 | --- | --- |
@@ -164,7 +164,7 @@ Fatigue ratings are queued immediately when the slider is released and the watch
 
 During Internet outages, pending measurements are buffered in RAM. The activity queue holds up to 32 waiting batches, and the wearable queue is limited to 2,048 pending records. Each in-flight batch has a five-minute retry budget. Data may be lost if buffers fill, retries fail, or the watch process stops.
 
-Stop confirms acquisition has ended and partial batches have been queued, not that all measurements have reached InfluxDB. No raw measurement data are permanently stored by the application on the watch. The phone saves verified session reports in Settings > History. Pending reports refresh when the watch is available. Select one or more reports (or Select all), then download the selection in a single UTF-8 TXT file or delete the selected local reports without affecting InfluxDB. Diagnostics runs automatically and offers Copy report and Clear; clearing the watch journal requires a connected watch configured by this phone.
+Stop confirms acquisition has ended and partial batches have been queued, not that all measurements have reached InfluxDB. No raw measurement data are permanently stored by the application on the watch. The phone saves verified session reports in Settings > History. Pending reports refresh when the watch is available. Select one or more reports (or Select all), then download the selection in a single UTF-8 TXT file or delete the selected local reports without affecting InfluxDB. Diagnostics runs automatically and offers Refresh and Copy report, with actionable recommendations instead of a technical journal. The internal bounded event buffer remains available for development.
 
 ## Best Practices
 
@@ -189,6 +189,3 @@ Development team: djalal.bouchekif@irit.fr
 
 Apache License, Version 2.0. See [LICENSE](LICENSE).
 
-The middle Refresh button on the recording screen updates connection, battery and InfluxDB write status, and reads the selected watch's stored configuration revision. It does not stop recording, transfer settings or grant new confirmation receipts. If an idle watch has lost a previously confirmed revision, the phone requires explicit Save again.
-
-Diagnostics displays actionable checks rather than a technical journal. History reports include participant ID, selected and activated signals, target frequency, activity batch interval, timer samples and confirmed transmission counts for new sessions. Legacy reports display missing fields as not recorded. InfluxDB Restore defaults fills the form; explicit Save is still required to validate the watch and both buckets.

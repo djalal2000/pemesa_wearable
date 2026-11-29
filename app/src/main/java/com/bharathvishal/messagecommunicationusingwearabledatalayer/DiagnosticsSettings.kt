@@ -17,7 +17,7 @@ import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-internal data class DiagnosticResult(val code: String, val detail: JSONObject? = null, val roundTripMs: Long = 0)
+internal data class DiagnosticResult(val code: String, val detail: JSONObject? = null)
 
 internal suspend fun runDiagnostics(context: Context, capabilitiesOnly: Boolean = false): DiagnosticResult = withContext(Dispatchers.IO) {
     val configuration = if (capabilitiesOnly) null else runCatching {
@@ -41,22 +41,13 @@ internal suspend fun runDiagnostics(context: Context, capabilitiesOnly: Boolean 
         Tasks.await(client.addListener(listener), 7, TimeUnit.SECONDS)
         val request = JSONObject().put("id", id).put("journalOnly", capabilitiesOnly)
         configuration?.let { request.put("version", it.version).put("hash", it.hash) }
-        val start = android.os.SystemClock.elapsedRealtime()
         Tasks.await(client.sendMessage(node.id, "/pemesa/diagnostics-v1", request.toString().toByteArray(Charsets.UTF_8)), 7, TimeUnit.SECONDS)
         val answer = withTimeoutOrNull(20000L) { result.await() }
         if (answer == null || WatchRegistry(context).target != node.id) DiagnosticResult("TIMEOUT")
-        else DiagnosticResult("OK", answer, android.os.SystemClock.elapsedRealtime() - start)
+        else DiagnosticResult("OK", answer)
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { DiagnosticResult("TIMEOUT") }
     finally { result.cancel(); client.removeListener(listener) }
-}
-
-internal fun diagnosticHttpIssue(code: Int): String = when {
-    code in 200..299 -> "OK"
-    code == 401 || code == 403 -> "AUTH"
-    code == 404 -> "BUCKET"
-    code == 429 || code >= 500 -> "SERVER"
-    else -> "CONFIG"
 }
 
 internal enum class CheckLevel { OK, WARNING, ERROR, UNKNOWN }

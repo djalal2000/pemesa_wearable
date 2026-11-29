@@ -166,7 +166,6 @@ class ValidationActivity : AppCompatActivity() {
 
         communicator = WearableCommunicator(
             context = this,
-            onMessageReceivedCallback = { _ -> },
             onWearableConnected = { isConnected, appOpen ->
                 runOnUiThread {
                     val wasConnected = wearableDeviceConnected

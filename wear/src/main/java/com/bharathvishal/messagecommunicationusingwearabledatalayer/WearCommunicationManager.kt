@@ -8,7 +8,6 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.net.Uri
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.google.android.gms.wearable.*
@@ -20,14 +19,11 @@ import kotlinx.coroutines.*
 class WearCommunicationManager(
     private val context: Context,
     private val onDisplayChanged: (String) -> Unit
-) : DataClient.OnDataChangedListener,
-    MessageClient.OnMessageReceivedListener,
-    CapabilityClient.OnCapabilityChangedListener {
+) : MessageClient.OnMessageReceivedListener {
 
     companion object {
         private const val TAG = "WearComm"
         private const val APP_OPEN_WEARABLE_PAYLOAD_PATH = "/APP_OPEN_WEARABLE_PAYLOAD"
-        private const val MESSAGE_ITEM_RECEIVED_PATH = "/message-item-received"
         // PEMESA_WATCH_BATTERY_V1
         private const val WATCH_BATTERY_PATH = "/pemesa/watch-battery"
         private const val INFLUX_STATUS_PATH = "/pemesa/influx-status-v1"
@@ -221,21 +217,13 @@ class WearCommunicationManager(
     fun registerListeners() {
         thermalMonitor.start()
         Log.d(TAG, "🔌 Registering listeners")
-        Wearable.getDataClient(context).addListener(this)
         Wearable.getMessageClient(context).addListener(this)
-        Wearable.getCapabilityClient(context)
-            .addListener(this, Uri.parse("wear://"), CapabilityClient.FILTER_REACHABLE)
     }
 
     fun unregisterListeners() {
         Log.d(TAG, "❌ Unregistering listeners")
-        Wearable.getDataClient(context).removeListener(this)
         Wearable.getMessageClient(context).removeListener(this)
-        Wearable.getCapabilityClient(context).removeListener(this)
     }
-
-    override fun onDataChanged(dataEvents: DataEventBuffer) {}
-    override fun onCapabilityChanged(capabilityInfo: CapabilityInfo) {}
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
         if (shuttingDown) return
@@ -292,7 +280,6 @@ class WearCommunicationManager(
                 "/pemesa/session-report-v1" -> receiveSessionReport(messageEvent.sourceNodeId, messageStr)
                 "/pemesa/diagnostics-v1" -> receiveDiagnostics(messageEvent.sourceNodeId, messageStr)
                 commandPath -> receiveConfirmedCommand(messageEvent.sourceNodeId, messageStr)
-                MESSAGE_ITEM_RECEIVED_PATH -> Unit // All recording commands require a correlated ACK.
                 else -> Log.w(TAG, "⚠️ Path non reconnu: $path")
             }
         } catch (e: Exception) {
