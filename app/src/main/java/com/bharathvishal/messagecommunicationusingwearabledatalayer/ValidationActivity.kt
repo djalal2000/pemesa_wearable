@@ -177,6 +177,7 @@ class ValidationActivity : AppCompatActivity() {
                     wearableDeviceConnected = isConnected && appOpen
                     if (wasConnected != wearableDeviceConnected) HealthJournal.add(if (wearableDeviceConnected) HealthCode.WATCH_CONNECTED else HealthCode.WATCH_LOST)
                     updateConnectionStatus(isConnected, appOpen)
+                    refreshRecordingButtons()
                     if (wearableDeviceConnected && lifecycle.currentState.isAtLeast(
                             androidx.lifecycle.Lifecycle.State.RESUMED)) {
                         communicator.requestWatchBattery()
@@ -235,6 +236,7 @@ class ValidationActivity : AppCompatActivity() {
         setupBottomNavigation()
         applyUiDesign()
         if (WatchRegistry(this).pinned != null) markCommandUncertain()
+        else refreshRecordingButtons()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (canLeaveCollectionScreen()) finish()
@@ -318,13 +320,17 @@ class ValidationActivity : AppCompatActivity() {
         return false
     }
 
+    private fun refreshRecordingButtons() {
+        binding.startRecordingButton.isEnabled = startAvailable(wearableDeviceConnected, isRecording, commandUncertain, commandGate.busy)
+        binding.stopRecordingButton.isEnabled = stopAvailable(isRecording, commandUncertain, commandGate.starting, commandGate.stopping)
+    }
+
     private fun markCommandUncertain() {
         HealthJournal.add(HealthCode.COMMAND_UNKNOWN)
         commandUncertain = true
         stopTimer()
-        binding.startRecordingButton.isEnabled = false
+        refreshRecordingButtons()
         binding.pauseRecordingButton.isEnabled = false
-        binding.stopRecordingButton.isEnabled = true
         setActivityButtonsEnabled(false)
         binding.TirednessSeekBar.isEnabled = false
     }
@@ -335,6 +341,7 @@ class ValidationActivity : AppCompatActivity() {
             RecordingCommandGate.Decision.QUEUE_STOP -> {
                 // Prioritize pending Stop commands.
                 queuedStop = { confirmedCommand(message, onFailure, onConfirmed) }
+                refreshRecordingButtons()
                 commandNotice("Stop requested. Waiting for the current command.",
                     "Arrêt demandé. Attente de la commande en cours.")
                 return
@@ -375,12 +382,7 @@ class ValidationActivity : AppCompatActivity() {
             }
         }
         commandGate.begin(message)
-        // Allow Stop to queue while Start is awaiting acknowledgement.
-        if (message.contains("Action: Start")) {
-            binding.startRecordingButton.isEnabled = false
-            binding.stopRecordingButton.isEnabled = true
-            uiStyleButton(binding.stopRecordingButton, ContextCompat.getColor(this, android.R.color.holo_red_dark))
-        }
+        refreshRecordingButtons()
         lifecycleScope.launch {
             try {
                 val configuration = if (message.contains("Action: Start")) {
@@ -450,10 +452,27 @@ class ValidationActivity : AppCompatActivity() {
                         }
                         onConfirmed()
                     }
+                    "START_NOT_STARTED" -> {
+                        HealthJournal.add(HealthCode.COMMAND_REJECTED)
+                        if (message.contains("Action: Start")) {
+                            WatchRegistry(this@ValidationActivity).pinned?.let { WatchRegistry(this@ValidationActivity).release(it) }
+                            commandUncertain = false
+                            applyStoppedState()
+                            commandNotice("Start failed. Check InfluxDB and saved settings.",
+                                "Démarrage refusé. Vérifiez InfluxDB et les paramètres enregistrés.")
+                        } else {
+                            markCommandUncertain()
+                        }
+                        onFailure()
+                    }
                     "REJECTED", "NO_CONNECTION" -> {
                         HealthJournal.add(HealthCode.COMMAND_REJECTED)
                         onFailure()
-                        if (commandNeedsRecovery(message, result)) {
+                        if (message.contains("Action: Start") && result == "NO_CONNECTION") {
+                            WatchRegistry(this@ValidationActivity).pinned?.let { WatchRegistry(this@ValidationActivity).release(it) }
+                            commandUncertain = false
+                            applyStoppedState()
+                        } else if (commandNeedsRecovery(message, result)) {
                             markCommandUncertain()
                         }
                         if (message.contains("Action: Start") && result == "REJECTED")
@@ -474,6 +493,7 @@ class ValidationActivity : AppCompatActivity() {
                 val stopNext = commandGate.finish()
                 val next = queuedStop
                 queuedStop = null
+                refreshRecordingButtons()
                 // Reserve the next command slot on the main thread.
                 if (stopNext && lifecycle.currentState != androidx.lifecycle.Lifecycle.State.DESTROYED) {
                     next?.invoke()
@@ -504,14 +524,12 @@ class ValidationActivity : AppCompatActivity() {
     }
 
     private fun applyStoppedState(verifiedOnWatch: Boolean = false) {
-        binding.startRecordingButton.isEnabled = true
-        binding.stopRecordingButton.isEnabled = false
-        uiStyleButton(binding.stopRecordingButton, ContextCompat.getColor(this, android.R.color.darker_gray))
         binding.pauseRecordingButton.isEnabled = false
         binding.pauseRecordingButton.text = localized("⏸ Pause")
 
         isRecording = false
         isPaused = false
+        refreshRecordingButtons()
         hasSelectedActivity = false
         setActivityButtonsEnabled(false)
         updateActivityButtonColor()
@@ -531,9 +549,6 @@ class ValidationActivity : AppCompatActivity() {
                 confirmedCommand(messageToSend) {
                 confirmedFatigue = fatigue
 
-                binding.startRecordingButton.isEnabled = false
-                binding.stopRecordingButton.isEnabled = true
-                uiStyleButton(binding.stopRecordingButton, ContextCompat.getColor(this, android.R.color.holo_red_dark))
                 setActivityButtonsEnabled(true)
                 binding.TirednessSeekBar.isEnabled = "fatigue" in CollectionPreferences(this@ValidationActivity).sensors
                 binding.pauseRecordingButton.isEnabled = true
@@ -567,7 +582,7 @@ class ValidationActivity : AppCompatActivity() {
         }
 
         binding.stopRecordingButton.setOnClickListener {
-            stopRecording()
+            if (stopAvailable(isRecording, commandUncertain, commandGate.starting, commandGate.stopping)) stopRecording()
         }
 
         binding.pauseRecordingButton.setOnClickListener {
@@ -744,8 +759,8 @@ class ValidationActivity : AppCompatActivity() {
         else commandText("Watch disconnected", "Montre déconnectée")
         binding.watchStatusSubtitleTv.text = when {
             !isConnected -> commandText("Connection unavailable", "Connexion indisponible")
-            appOpen -> commandText("Application running", "Application ouverte")
-            else -> commandText("Application closed", "Application fermée")
+            appOpen -> commandText("PEMESA service active", "Service PEMESA actif")
+            else -> commandText("PEMESA service inactive", "Service PEMESA inactif")
         }
     }
 

@@ -7,6 +7,7 @@ internal class RecordingCommandGate {
     private var active: String? = null
     private var queuedStop = false
     val busy: Boolean get() = active != null
+    val starting: Boolean get() = active?.contains("Action: Start") == true
     val stopping: Boolean get() = queuedStop || active == STOP
 
     fun request(message: String): Decision {
@@ -38,9 +39,16 @@ internal class RecordingCommandGate {
 }
 
 internal fun commandNeedsRecovery(message: String, result: String): Boolean = when (result) {
-    "OK" -> false
+    "OK", "START_NOT_STARTED" -> false
     "REJECTED", "NO_CONNECTION" ->
         message == RecordingCommandGate.STOP || message.contains("Action: Start") ||
             message == "Action: Pause" || message == "Action: Resume"
     else -> true
 }
+
+/** Normal Stop is available after confirmed Start; unknown state retains a safety Stop. */
+internal fun stopAvailable(recording: Boolean, uncertain: Boolean, starting: Boolean, stopping: Boolean): Boolean =
+    !stopping && (uncertain || (recording && !starting))
+
+internal fun startAvailable(connected: Boolean, recording: Boolean, uncertain: Boolean, busy: Boolean): Boolean =
+    connected && !recording && !uncertain && !busy

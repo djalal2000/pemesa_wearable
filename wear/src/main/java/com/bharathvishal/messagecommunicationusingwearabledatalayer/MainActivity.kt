@@ -29,6 +29,7 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             if (!visible || quitting) return
             refreshQuitButton()
+            refreshCollectionStatus()
             binding.root.postDelayed(this, 1000L)
         }
     }
@@ -48,6 +49,26 @@ class MainActivity : AppCompatActivity() {
         binding.quitStatus.visibility = if (reason != null) View.VISIBLE else View.GONE
     }
 
+    private fun refreshCollectionStatus() {
+        val state = service?.collectionStatus()
+        val label = when (state) {
+            CollectionDisplayState.READY -> R.string.collection_ready
+            CollectionDisplayState.STARTING -> R.string.collection_starting
+            CollectionDisplayState.RUNNING -> R.string.collection_running
+            CollectionDisplayState.PAUSED -> R.string.collection_paused
+            CollectionDisplayState.STOPPED -> R.string.collection_stopped
+            null -> R.string.collection_unavailable
+        }
+        val color = when (state) {
+            CollectionDisplayState.RUNNING -> "#A8E6A3"
+            CollectionDisplayState.PAUSED, CollectionDisplayState.STARTING -> "#FFD18A"
+            CollectionDisplayState.STOPPED -> "#FF9FA6"
+            else -> "#FFFFFF"
+        }
+        binding.collectionStatusTv.setText(label)
+        binding.collectionStatusTv.setTextColor(android.graphics.Color.parseColor(color))
+    }
+
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             if (!visible) return
@@ -57,12 +78,15 @@ class MainActivity : AppCompatActivity() {
             owner.attachDisplay { text ->
                 binding.deviceconnectionStatusTv.visibility = View.VISIBLE
                 binding.deviceconnectionStatusTv.text = text
+                refreshCollectionStatus()
+                refreshQuitButton()
             }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
             service = null
             refreshQuitButton()
+            refreshCollectionStatus()
             binding.deviceconnectionStatusTv.text = "PEMESA service disconnected"
         }
     }

@@ -7,4 +7,12 @@
     <string name="quit_pending">Sending remaining data. Please do not quit.</string>
     <string name="quit_control">A command is still in progress.</string>
     <string name="quit_verify">Confirm Stop from the phone first.</string>
+    <string name="collection_ready">Ready</string>
+    <string name="collection_starting">Starting…</string>
+    <string name="collection_running">Recording</string>
+    <string name="collection_paused">Paused</string>
+    <string name="collection_stopped">Stopped</string>
+    <string name="collection_unavailable">Status unavailable</string>
+    <string name="phone_connected">Phone connected</string>
+    <string name="phone_disconnected">Phone disconnected</string>
 </resources>

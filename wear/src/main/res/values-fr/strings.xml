@@ -5,4 +5,12 @@
     <string name="quit_pending">Transmission des données restantes.</string>
     <string name="quit_control">Une commande est en cours.</string>
     <string name="quit_verify">Confirmez Stop depuis le téléphone.</string>
+    <string name="collection_ready">Prêt</string>
+    <string name="collection_starting">Démarrage…</string>
+    <string name="collection_running">Collecte en cours</string>
+    <string name="collection_paused">En pause</string>
+    <string name="collection_stopped">Collecte arrêtée</string>
+    <string name="collection_unavailable">État indisponible</string>
+    <string name="phone_connected">Téléphone connecté</string>
+    <string name="phone_disconnected">Téléphone déconnecté</string>
 </resources>

@@ -1,7 +1,7 @@
 package com.bharathvishal.messagecommunicationusingwearabledatalayer
 
 internal fun validCommandAck(expectedNode: String, sourceNode: String, result: String): Boolean =
-    expectedNode == sourceNode && result in setOf("OK", "REJECTED", "UNKNOWN")
+    expectedNode == sourceNode && result in setOf("OK", "REJECTED", "UNKNOWN", "START_NOT_STARTED")
 
 internal fun validInfluxStatus(status: InfluxWriteStatus): Boolean {
     val states = setOf("NONE", "OK", "ERROR")

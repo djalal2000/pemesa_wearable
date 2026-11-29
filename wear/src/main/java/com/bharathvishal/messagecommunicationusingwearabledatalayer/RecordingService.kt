@@ -28,6 +28,17 @@ internal data class RecordingServiceState(val active: Boolean, val paused: Boole
     }
 }
 
+internal enum class CollectionDisplayState { READY, STARTING, RUNNING, PAUSED, STOPPED }
+
+internal fun collectionDisplayState(running: Boolean, paused: Boolean, starting: Boolean, completed: Boolean): CollectionDisplayState =
+    when {
+        running && paused -> CollectionDisplayState.PAUSED
+        running -> CollectionDisplayState.RUNNING
+        starting -> CollectionDisplayState.STARTING
+        completed -> CollectionDisplayState.STOPPED
+        else -> CollectionDisplayState.READY
+    }
+
 internal enum class QuitBlock { ACTIVE, PENDING, CONTROL, VERIFY_STOP }
 
 internal fun quitBlock(state: RecordingServiceState, controlWork: Boolean, awaitingStop: Boolean): QuitBlock? = when {
@@ -112,6 +123,8 @@ class RecordingService : Service() {
     }
 
     internal fun detachDisplay() { observer = null }
+
+    internal fun collectionStatus(): CollectionDisplayState = manager.collectionStatus()
 
     internal fun quitBlockReason(): QuitBlock? = manager.quitBlockReason()
 

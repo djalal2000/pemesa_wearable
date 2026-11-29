@@ -44,7 +44,7 @@ class WearCommunicationManager(
         set(value) {
             if (field != value) {
                 field = value
-                updateConnectionStatusUI(value)
+                commandHandler.post { updateUI() }
             }
         }
 
@@ -503,7 +503,7 @@ class WearCommunicationManager(
                         val stored = withContext(Dispatchers.IO) { configurationStore.load(node) }
                         if (stored == null || !configMatches(config.optString("version"), config.optString("hash"), stored.version, stored.hash)) {
                             HealthJournal.add(HealthCode.PREFLIGHT_FAILED)
-                            reply("REJECTED")
+                            reply("START_NOT_STARTED")
                             return@launch
                         }
                         val saved = stored.json()
@@ -516,7 +516,7 @@ class WearCommunicationManager(
                         if (!validAcquisition(hz, interval) || !validSensorSelection(keys) || runCatching { UUID.fromString(session) }.isFailure ||
                             !transmit.prepare(saved.optJSONObject("server"))) {
                             HealthJournal.add(HealthCode.PREFLIGHT_FAILED)
-                            reply("REJECTED")
+                            reply("START_NOT_STARTED")
                             return@launch
                         }
                         // Finish persisting the prior session before resetting its counters.
@@ -530,7 +530,7 @@ class WearCommunicationManager(
                     } catch (cancelled: CancellationException) {
                         reply("UNKNOWN")
                         throw cancelled
-                    } catch (_: Exception) { reply("REJECTED") }
+                    } catch (_: Exception) { reply("UNKNOWN") }
                 }
             } else {
                 if (payload == "Action: Stop" || payload == "Action: Refresh") startJob?.cancel()
@@ -585,7 +585,6 @@ class WearCommunicationManager(
                     .putString("Fatigue Level", fatigueLevel ?: "0")
                     .apply()
                 startRecording()
-                updateUI("📡 Start recording...")
                 HealthJournal.add(HealthCode.START_OK)
                 // Record the initial fatigue rating.
                 if ("fatigue" in enabledSensors) transmitSensorData(fatigueLevel = fatigueLevel ?: "0")
@@ -596,19 +595,16 @@ class WearCommunicationManager(
             "Stop" -> {
                 stopRecording()
                 HealthJournal.add(HealthCode.STOP_OK)
-                updateUI("⛔ Recording finished !")
             }
 
             "Pause" -> {
                 synchronized(recordingLock) { if (!paused) segmentEnd = android.os.SystemClock.elapsedRealtime(); paused = true; lastStepCount = null; freshSensors.clear(); flushWearableLocked() }
                 HealthJournal.add(HealthCode.PAUSE_OK)
-                updateUI("⏸️ En pause.")
             }
 
             "Resume" -> {
                 synchronized(recordingLock) { if (paused) { segmentStart = android.os.SystemClock.elapsedRealtime(); segmentSequence = sequence; segmentEnd = 0L }; paused = false; lastStepCount = null; freshSensors.clear(); hvalue = "0"; lastLightLux = -1f }
                 HealthJournal.add(HealthCode.RESUME_OK)
-                updateUI("▶ Recording in progress...")
             }
 
             "Refresh" -> {
@@ -619,7 +615,6 @@ class WearCommunicationManager(
                     .putString("userActivity", userActivity ?: "Unlabeled activity")
                     .putString("Fatigue Level", fatigueLevel ?: "0")
                     .apply()
-                updateUI("🔄 Watch Rafraîchi")
             }
 
             else -> Log.w(TAG, "⚠️ Action non identifiée: $action")
@@ -641,13 +636,12 @@ class WearCommunicationManager(
                 }
             }
         }
+        updateUI()
     }
 
-    private fun updateConnectionStatusUI(connected: Boolean) {
-        commandHandler.post {
-            if (!stop) updateUI()
-            else onDisplayChanged(if (connected) "📶 Mobile connected" else "❌ Mobile disconnected")
-        }
+    internal fun collectionStatus(): CollectionDisplayState = synchronized(recordingLock) {
+        collectionDisplayState(!stop && sensorTimer != null, paused,
+            startJob?.isActive == true, reportEnd > 0L)
     }
 
     /** Main-thread snapshot. A paused session and an unconfirmed cleanup also keep the service alive. */
@@ -677,7 +671,7 @@ class WearCommunicationManager(
         }
     }
 
-    private fun updateUI(prefix: String? = null) {
+    private fun updateUI() {
         val readings = synchronized(recordingLock) {
             commandHandler.removeCallbacks(sensorUiRefresh)
             sensorUiScheduled = false
@@ -691,7 +685,8 @@ class WearCommunicationManager(
         val steps = readings.second
 
         val displayText = buildString {
-            appendLine(prefix ?: when { stop -> "⛔ Recording finished"; paused -> "⏸️ Paused"; else -> "📡 Recording in progress" })
+            appendLine(context.getString(if (mobileDeviceConnected) R.string.phone_connected else R.string.phone_disconnected))
+            if (collectionStatus() == CollectionDisplayState.READY || collectionStatus() == CollectionDisplayState.STARTING) return@buildString
             appendLine("ID: $personID")
             appendLine("Profession: $userProfession")
             appendLine("Activity: $userActivity")

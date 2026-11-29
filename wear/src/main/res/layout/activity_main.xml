@@ -27,6 +27,18 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/collectionStatusTv"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center"
+                android:text="@string/collection_unavailable"
+                android:textColor="@android:color/white"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:accessibilityLiveRegion="polite" />
+
+            <TextView
                 android:id="@+id/deviceconnectionStatusTv"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
