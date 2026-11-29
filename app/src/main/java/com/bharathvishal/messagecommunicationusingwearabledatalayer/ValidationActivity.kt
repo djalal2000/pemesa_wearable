@@ -51,8 +51,8 @@ class ValidationActivity : AppCompatActivity() {
             when (alert) {
                 InfluxAlert.LOST -> {
                     optionalHapticAlert()
-                    Toast.makeText(this, commandText("InfluxDB transmission failed. Check connection and pending writes.",
-                        "Transmission InfluxDB interrompue. Vérifiez la connexion et les envois en attente."), Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, commandText("InfluxDB write failed. Check Diagnostics.",
+                        "Échec InfluxDB. Consultez Diagnostics."), Toast.LENGTH_LONG).show()
                 }
                 InfluxAlert.RECOVERED -> Toast.makeText(this, commandText("InfluxDB transmission restored.",
                     "Transmission InfluxDB rétablie."), Toast.LENGTH_LONG).show()
@@ -166,11 +166,7 @@ class ValidationActivity : AppCompatActivity() {
 
         communicator = WearableCommunicator(
             context = this,
-            onMessageReceivedCallback = { message ->
-                runOnUiThread {
-                    Toast.makeText(this, localized("Message received:") + " " + message, Toast.LENGTH_SHORT).show()
-                }
-            },
+            onMessageReceivedCallback = { _ -> },
             onWearableConnected = { isConnected, appOpen ->
                 runOnUiThread {
                     val wasConnected = wearableDeviceConnected
@@ -197,7 +193,7 @@ class ValidationActivity : AppCompatActivity() {
                         optionalHapticAlert()
                         Toast.makeText(
                             this@ValidationActivity,
-                            commandText("Watch connection lost. Recording state unknown.", "Connexion perdue. État de l’enregistrement inconnu."),
+                            commandText("Watch disconnected. Collection unverified.", "Montre déconnectée. Collecte non vérifiée."),
                             Toast.LENGTH_LONG
                         ).show()
                         markCommandUncertain()
@@ -342,8 +338,8 @@ class ValidationActivity : AppCompatActivity() {
                 // Prioritize pending Stop commands.
                 queuedStop = { confirmedCommand(message, onFailure, onConfirmed) }
                 refreshRecordingButtons()
-                commandNotice("Stop requested. Waiting for the current command.",
-                    "Arrêt demandé. Attente de la commande en cours.")
+                commandNotice("Stop requested.",
+                    "Arrêt demandé.")
                 return
             }
             RecordingCommandGate.Decision.STOP_ALREADY_REQUESTED -> {
@@ -370,14 +366,14 @@ class ValidationActivity : AppCompatActivity() {
         }
         if (message.contains("Action: Start")) {
             if (!validSensorSelection(CollectionPreferences(this).sensors)) {
-                commandNotice("Select at least one signal in Sensors and press Save.",
-                    "Sélectionnez au moins un signal dans Capteurs et appuyez sur Enregistrer.")
+                commandNotice("Select a sensor in Settings.",
+                    "Sélectionnez un capteur.")
                 onFailure()
                 return
             }
             val node = communicator.lastNodeId
             if (node == null || !WatchRegistry(this).pin(node)) {
-                commandNotice("Select and associate a watch in Settings first.", "Sélectionnez et associez une montre dans les paramètres.")
+                commandNotice("Select a watch in Settings.", "Sélectionnez une montre.")
                 onFailure(); return
             }
         }
@@ -397,8 +393,8 @@ class ValidationActivity : AppCompatActivity() {
                             ConfigurationSync.confirmedForStart(this@ValidationActivity, node, snapshot)
                         }
                         if (!confirmed) {
-                            commandNotice("Confirm InfluxDB, Sensors and Acquisition separately with Save before starting.",
-                                "Confirmez séparément InfluxDB, Capteurs et Acquisition avec Enregistrer avant de démarrer.")
+                            commandNotice("Confirm settings before Start.",
+                                "Confirmez les paramètres avant Start.")
                             node?.let { WatchRegistry(this@ValidationActivity).release(it) }
                             applyStoppedState()
                             onFailure()
@@ -408,7 +404,7 @@ class ValidationActivity : AppCompatActivity() {
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (error: Exception) {
                         HealthJournal.add(HealthCode.CONFIG_INVALID)
-                        commandNotice("Configure InfluxDB in Settings before starting.", "Configurez InfluxDB dans les paramètres avant de démarrer.")
+                        commandNotice("Configure InfluxDB.", "Configurez InfluxDB.")
                         communicator.lastNodeId?.let { WatchRegistry(this@ValidationActivity).release(it) }
                         applyStoppedState()
                         return@launch
@@ -458,8 +454,8 @@ class ValidationActivity : AppCompatActivity() {
                             WatchRegistry(this@ValidationActivity).pinned?.let { WatchRegistry(this@ValidationActivity).release(it) }
                             commandUncertain = false
                             applyStoppedState()
-                            commandNotice("Start failed. Check InfluxDB and saved settings.",
-                                "Démarrage refusé. Vérifiez InfluxDB et les paramètres enregistrés.")
+                            commandNotice("Start failed. Check Diagnostics.",
+                                "Démarrage refusé. Consultez Diagnostics.")
                         } else {
                             markCommandUncertain()
                         }
@@ -476,17 +472,17 @@ class ValidationActivity : AppCompatActivity() {
                             markCommandUncertain()
                         }
                         if (message.contains("Action: Start") && result == "REJECTED")
-                            commandNotice("Start rejected. Check the watch, InfluxDB and saved configuration; press Save again if needed.",
-                                "Start refusé. Vérifiez la montre, InfluxDB et la configuration ; appuyez sur Enregistrer si nécessaire.")
-                        else commandNotice("Command rejected or watch unavailable. Check the watch.", "Commande refusée ou montre indisponible. Vérifiez la montre.")
+                            commandNotice("Start rejected. Check Diagnostics.",
+                                "Start refusé. Consultez Diagnostics.")
+                        else commandNotice("Command failed.", "Échec de la commande.")
                     }
                     else -> {
                         onFailure()
                         markCommandUncertain()
                         if (message == "Action: Stop" || message == "Action: Refresh")
-                            commandNotice("Watch stop not verified. Reconnect and press Stop again.",
-                                "Arrêt de la montre non vérifié. Reconnectez-la et appuyez de nouveau sur Stop.")
-                        else commandNotice("No execution confirmation. Check the watch and use Stop.", "Exécution non confirmée. Vérifiez la montre puis utilisez Stop.")
+                            commandNotice("Stop unconfirmed. Retry.",
+                                "Arrêt non confirmé. Réessayez.")
+                        else commandNotice("State unknown. Press Stop.", "État inconnu. Appuyez sur Stop.")
                     }
                 }
             } finally {
@@ -537,7 +533,7 @@ class ValidationActivity : AppCompatActivity() {
         stopTimer()
 
         Toast.makeText(this, if (verifiedOnWatch)
-            commandText("Recording stopped and verified on the watch.", "Collecte arrêtée et vérifiée sur la montre.")
+            commandText("Recording stopped.", "Collecte arrêtée.")
             else localized("Recording stopped"), Toast.LENGTH_SHORT).show()
     }
 
@@ -562,7 +558,7 @@ class ValidationActivity : AppCompatActivity() {
                 Toast.makeText(this, localized("Recording started"), Toast.LENGTH_SHORT).show()
                 }
             } else {
-                Toast.makeText(this, commandText("Select a connected PEMESA watch in Settings.", "Sélectionnez une montre PEMESA connectée dans les paramètres."), Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, commandText("Watch unavailable.", "Montre indisponible."), Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -995,17 +991,17 @@ class ValidationActivity : AppCompatActivity() {
                     if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@launch
                     when (result) {
                         WatchRefreshResult.MATCHED -> commandNotice("Watch settings up to date.", "Paramètres de la montre à jour.")
-                        WatchRefreshResult.MISMATCH -> commandNotice("Watch settings differ. Confirm Save in Settings.",
-                            "Paramètres différents. Confirmez avec Save dans les paramètres.")
-                        WatchRefreshResult.UNCONFIRMED -> commandNotice("Settings not confirmed. Use Save in Settings.",
-                            "Paramètres non confirmés. Utilisez Save dans les paramètres.")
+                        WatchRefreshResult.MISMATCH -> commandNotice("Settings differ. Press Save.",
+                            "Paramètres différents. Appuyez sur Save.")
+                        WatchRefreshResult.UNCONFIRMED -> commandNotice("Settings not confirmed.",
+                            "Paramètres non confirmés.")
                         WatchRefreshResult.BUSY -> commandNotice("Watch busy. Retry Refresh.", "Montre occupée. Réessayez Refresh.")
                         WatchRefreshResult.UPDATE_REQUIRED -> commandNotice("Update both PEMESA apps.", "Mettez à jour les deux applications PEMESA.")
                         WatchRefreshResult.UNAVAILABLE -> commandNotice("Watch settings unavailable.", "Paramètres de la montre indisponibles.")
                     }
                 } else {
-                    commandNotice("Watch unavailable. Check the connection.",
-                        "Montre indisponible. Vérifiez la connexion.")
+                    commandNotice("Watch unavailable.",
+                        "Montre indisponible.")
                 }
             } finally { manualRefreshPending = false }
         }

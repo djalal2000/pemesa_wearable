@@ -190,3 +190,5 @@ Development team: djalal.bouchekif@irit.fr
 Apache License, Version 2.0. See [LICENSE](LICENSE).
 
 The middle Refresh button on the recording screen updates connection, battery and InfluxDB write status, and reads the selected watch's stored configuration revision. It does not stop recording, transfer settings or grant new confirmation receipts. If an idle watch has lost a previously confirmed revision, the phone requires explicit Save again.
+
+Diagnostics displays actionable checks rather than a technical journal. History reports include participant ID, selected and activated signals, target frequency, activity batch interval, timer samples and confirmed transmission counts for new sessions. Legacy reports display missing fields as not recorded. InfluxDB Restore defaults fills the form; explicit Save is still required to validate the watch and both buckets.

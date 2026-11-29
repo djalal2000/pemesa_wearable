@@ -92,9 +92,13 @@ internal fun DiagnosticsSettings(language: String) {
     var report by remember { mutableStateOf<DiagnosticResult?>(null) }
     var busy by remember { mutableStateOf(true) }
     var notice by remember { mutableStateOf("") }
+    var configured by remember { mutableStateOf(false) }
     suspend fun refresh() {
         busy = true; notice = ""
-        try { report = runDiagnostics(context) }
+        try {
+            configured = withContext(Dispatchers.IO) { prefs.serverConfigured && prefs.activeTokenForSettings() != null }
+            report = runDiagnostics(context)
+        }
         finally { busy = false }
     }
     LaunchedEffect(Unit) { refresh() }
@@ -110,7 +114,6 @@ internal fun DiagnosticsSettings(language: String) {
             if (connected) t("Connected", "Connectée") else t("Unavailable", "Indisponible"),
             if (connected) CheckLevel.OK else CheckLevel.ERROR,
             if (connected) "" else t("Connect the watch, launch PEMESA and retry.", "Connectez la montre, lancez PEMESA puis réessayez."))
-        val configured = prefs.serverConfigured && runCatching { prefs.activeTokenForSettings() != null }.getOrDefault(false)
         val registry = WatchRegistry(context)
         val watchId = registry.list().firstOrNull { it.node == registry.target }?.id
         val missing = ConfigSection.entries.filter { watchId == null || prefs.sectionConfirmedAt(watchId, it) <= 0L }
