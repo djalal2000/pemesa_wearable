@@ -27,7 +27,7 @@ internal enum class ConfigSyncResult {
     CONFIRMED, OFFLINE, NO_SELECTED_WATCH, NO_SERVER, PHONE_CONFIG_ERROR, BUSY,
     TIMEOUT, WATCH_VERSION, INVALID_PAYLOAD, INVALID_DIGEST, STORAGE_ERROR,
     CONFLICT, ACK_MISMATCH, PHONE_STORAGE_ERROR, CHANGED,
-    INFLUX_AUTH, INFLUX_BUCKET, INFLUX_SERVER, INFLUX_NETWORK, INFLUX_TLS, INFLUX_CONFIG
+    INFLUX_AUTH, INFLUX_BUCKET, INFLUX_SERVER, INFLUX_NETWORK, INFLUX_TLS, INFLUX_CONFIG, INFLUX_ENDPOINT, INFLUX_DNS
 }
 
 /** Synchronizes the phone configuration with the selected watch. */
@@ -101,7 +101,9 @@ internal object ConfigurationSync {
                             "BUCKET" -> return ConfigSyncResult.INFLUX_BUCKET
                             "SERVER" -> return ConfigSyncResult.INFLUX_SERVER
                             "TLS" -> return ConfigSyncResult.INFLUX_TLS
-                            "DNS", "NETWORK" -> return ConfigSyncResult.INFLUX_NETWORK
+                            "DNS" -> return ConfigSyncResult.INFLUX_DNS
+                            "NETWORK" -> return ConfigSyncResult.INFLUX_NETWORK
+                            "ENDPOINT" -> return ConfigSyncResult.INFLUX_ENDPOINT
                             else -> return ConfigSyncResult.INFLUX_CONFIG
                         }
                     }
@@ -213,11 +215,13 @@ internal object ConfigurationSync {
         ConfigSyncResult.ACK_MISMATCH -> if (french) "Confirmation incohérente reçue de la montre. Réessayez Save." else "Mismatched confirmation received from the watch. Retry Save."
         ConfigSyncResult.PHONE_STORAGE_ERROR -> if (french) "Impossible d’enregistrer la confirmation sur le téléphone." else "Could not store confirmation on the phone."
         ConfigSyncResult.CHANGED -> if (french) "Configuration modifiée. Nouvelle synchronisation nécessaire." else "Configuration changed. Synchronization required."
-        ConfigSyncResult.INFLUX_AUTH -> if (french) "Jeton API invalide ou droits d’écriture insuffisants (401/403)." else "Invalid API token or insufficient write permissions (401/403)."
-        ConfigSyncResult.INFLUX_BUCKET -> if (french) "Organisation ou bucket introuvable (404)." else "Organization or bucket not found (404)."
+        ConfigSyncResult.INFLUX_AUTH -> if (french) "Accès refusé (401/403). Vérifiez le jeton, l’organisation et les droits des buckets." else "Access denied (401/403). Check token, organization and bucket permissions."
+        ConfigSyncResult.INFLUX_BUCKET -> if (french) "URL API, organisation ou bucket introuvable (404)." else "API URL, organization or bucket not found (404)."
         ConfigSyncResult.INFLUX_SERVER -> if (french) "Serveur InfluxDB indisponible." else "InfluxDB server unavailable."
         ConfigSyncResult.INFLUX_NETWORK -> if (french) "Connexion InfluxDB impossible depuis la montre." else "Watch cannot reach InfluxDB."
         ConfigSyncResult.INFLUX_TLS -> if (french) "Erreur de certificat HTTPS." else "HTTPS certificate error."
-        ConfigSyncResult.INFLUX_CONFIG -> if (french) "Configuration InfluxDB refusée." else "InfluxDB configuration rejected."
+        ConfigSyncResult.INFLUX_CONFIG -> if (french) "Configuration InfluxDB refusée. Vérifiez l’organisation et les buckets." else "InfluxDB configuration rejected. Check organization and buckets."
+        ConfigSyncResult.INFLUX_ENDPOINT -> if (french) "URL incorrecte : réponse API InfluxDB inattendue." else "Incorrect URL: unexpected InfluxDB API response."
+        ConfigSyncResult.INFLUX_DNS -> if (french) "Adresse du serveur introuvable. Vérifiez l’URL." else "Server address not found. Check URL."
     }
 }

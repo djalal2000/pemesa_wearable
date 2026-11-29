@@ -99,10 +99,7 @@ internal fun DiagnosticsSettings(language: String) {
                 json.optBoolean("busy") -> t("Busy", "Occupé")
                 probe == null -> t("Not tested", "Non testé")
                 else -> {
-                    val issue = probe.optString("error").ifBlank {
-                        listOf("activity", "wearable").map { diagnosticHttpIssue(probe.optInt(it)) }
-                            .firstOrNull { it != "OK" } ?: "OK"
-                    }
+                    val issue = influxProbeStatus(probe.optInt("activity"), probe.optInt("wearable"), probe.optString("error"))
                     issue + " · activity: " + probe.optInt("activity").takeIf { it > 0 }.let { it?.toString() ?: "—" } +
                         " · wearable: " + probe.optInt("wearable").takeIf { it > 0 }.let { it?.toString() ?: "—" }
                 }

@@ -25,11 +25,13 @@ internal fun influxProbeStatus(activity: Int, wearable: Int, error: String = "")
     }
     val codes = listOf(activity, wearable)
     return when {
-        codes.all { it in 200..299 } -> "OK"
+        codes.all { it == 204 } -> "OK"
         401 in codes || 403 in codes -> "AUTH"
         404 in codes -> "BUCKET"
+        400 in codes -> "CONFIG"
         codes.any { it == 429 || it >= 500 } -> "SERVER"
         codes.any { it <= 0 } -> "NETWORK"
+        codes.any { (it in 200..399 && it != 204) || it == 405 } -> "ENDPOINT"
         else -> "CONFIG"
     }
 }

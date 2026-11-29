@@ -13,7 +13,7 @@ import org.json.JSONObject
 import org.json.JSONArray
 
 internal enum class ConfigSection(val receiptKey: String) {
-    SERVER("confirmed_section_server_verified_v3"),
+    SERVER("confirmed_section_server_verified_v4"),
     SENSORS("confirmed_section_sensors"),
     ACQUISITION("confirmed_section_acquisition")
 }

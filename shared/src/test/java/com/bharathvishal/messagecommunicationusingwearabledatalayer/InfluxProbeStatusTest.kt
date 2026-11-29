@@ -19,6 +19,12 @@ class InfluxProbeStatusTest {
         assertEquals("DNS", influxProbeStatus(0, 0, "DNS"))
         assertEquals("NETWORK", influxProbeStatus(204, 204, "NETWORK"))
         assertEquals("CONFIG", influxProbeStatus(400, 204))
-        assertEquals("CONFIG", influxProbeStatus(302, 204))
+        assertEquals("ENDPOINT", influxProbeStatus(302, 204))
+        assertEquals("ENDPOINT", influxProbeStatus(200, 204))
+        assertEquals("ENDPOINT", influxProbeStatus(200, 200))
+        assertEquals("ENDPOINT", influxProbeStatus(405, 204))
+        assertEquals("CONFIG", influxProbeStatus(204, 400))
+        assertEquals("BUCKET", influxProbeStatus(404, 204))
+        assertEquals("AUTH", influxProbeStatus(401, 404))
     }
 }
