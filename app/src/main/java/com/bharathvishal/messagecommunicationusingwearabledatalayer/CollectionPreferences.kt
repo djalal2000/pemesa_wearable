@@ -116,13 +116,17 @@ internal class CollectionPreferences(context: Context) {
         val study = listOf("project", "experiment", "site", "protocol").associateWith { input.getString(it) }
         require(validAcquisition(frequency, seconds) && validSensorConfiguration(keys))
         require(study.values.all { it.length <= 120 && it.none(Char::isISOControl) })
+        val sensorsChanged = keys != sensors
+        val acquisitionChanged = frequency != hz || seconds != interval
         prefs.edit().putInt("hz", frequency).putInt("interval", seconds)
             .putStringSet("sensors", keys).putBoolean("vibration", input.getBoolean("vibration"))
-            .putString("config_version", nextVersion())
             .apply {
-                if (keys != sensors) remove(ConfigSection.SENSORS.receiptKey)
-                if (frequency != hz || seconds != interval) remove(ConfigSection.ACQUISITION.receiptKey)
-                remove("confirmed_config")
+                if (sensorsChanged) remove(ConfigSection.SENSORS.receiptKey)
+                if (acquisitionChanged) remove(ConfigSection.ACQUISITION.receiptKey)
+                if (sensorsChanged || acquisitionChanged) {
+                    putString("config_version", nextVersion())
+                    remove("confirmed_config")
+                }
                 study.forEach { (key, value) -> putString(key, value) }
             }.commit()
     }.getOrDefault(false) }
@@ -199,6 +203,9 @@ internal class CollectionPreferences(context: Context) {
             else -> error("A token is required for a different destination.")
         }
         require(selected.isNotBlank())
+        // Saving identical credentials and settings must not discard a valid receipt.
+        if (oldTarget == target && oldToken == selected && frequency == this.hz &&
+            seconds == this.interval && keys == this.sensors) return@runCatching true
         val updated = JSONObject()
         SERVER_HISTORY_FIELDS.forEachIndexed { index, field ->
             updated.put(field, JSONArray(previousFieldValues(historyField(history, field),

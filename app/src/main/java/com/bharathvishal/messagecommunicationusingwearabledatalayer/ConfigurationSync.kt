@@ -70,13 +70,21 @@ internal object ConfigurationSync {
                 if (registry.pinned != null) return@withLock ConfigSyncResult.BUSY
                 val prefs = CollectionPreferences(context)
                 if (!prefs.serverConfigured) return@withLock ConfigSyncResult.NO_SERVER
-                if (!prefs.clearConfirmation(section)) return@withLock ConfigSyncResult.PHONE_STORAGE_ERROR
+                // An unchanged section already confirmed by this watch does not need a new Save exchange.
+                val remembered = registry.list().firstOrNull { it.node == registry.target }
+                if (remembered != null && prefs.sectionConfirmedAt(remembered.id, section) > 0L &&
+                    (prefs.allConfirmed(remembered.id, prefs.version()) ||
+                        prefs.confirmedSections(remembered.id).size < ConfigSection.entries.size))
+                    return@withLock ConfigSyncResult.CONFIRMED
                 val found = discoverWatches(context)
                 if (found.isEmpty()) return@withLock ConfigSyncResult.OFFLINE
                 val node = registry.target ?: return@withLock ConfigSyncResult.NO_SELECTED_WATCH
                 if (registry.pinned != null) return@withLock ConfigSyncResult.BUSY
                 val watch = registry.list().firstOrNull { it.node == node } ?: return@withLock ConfigSyncResult.NO_SELECTED_WATCH
-                val protocol = found.firstOrNull { it.node == node }?.info?.optInt("configProtocol", 1) ?: 1
+                val live = found.firstOrNull { it.node == node && it.ready && it.info?.optString("watchId") == watch.id }
+                    ?: return@withLock ConfigSyncResult.OFFLINE
+                if (!prefs.clearConfirmation(section)) return@withLock ConfigSyncResult.PHONE_STORAGE_ERROR
+                val protocol = live.info?.optInt("configProtocol", 1) ?: 1
                 val snapshot = try { prefs.configuration() } catch (_: Exception) { return@withLock ConfigSyncResult.PHONE_CONFIG_ERROR }
                 if (snapshot.payload.length > 16384) return@withLock ConfigSyncResult.INVALID_PAYLOAD
                 if (protocol < CONFIG_PROTOCOL_REVISION) return@withLock ConfigSyncResult.WATCH_VERSION

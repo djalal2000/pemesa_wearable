@@ -34,11 +34,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -50,49 +48,42 @@ class MainActivity : ComponentActivity() {
     private val collectionStatusPrefs by lazy { getSharedPreferences("pemesa_collection_v2", MODE_PRIVATE) }
     private val watchStatusPrefs by lazy { getSharedPreferences("pemesa_watches_v1", MODE_PRIVATE) }
     private val statusListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key in setOf("config_version", "confirmed_config", "selected", "pinned") || ConfigSection.entries.any { it.receiptKey == key }) {
-            // A new revision or target invalidates the previous confirmation immediately.
-            confirmedSections = emptySet()
-            statusRefresh.trySend(Unit)
+        if (key == null || key in setOf("config_version", "confirmed_config", "selected", "pinned", "watches") || ConfigSection.entries.any { it.receiptKey == key }) {
+            // Read saved receipts independently of the current transport connection.
+            refreshSavedConfirmations()
+            if (key != "watches") statusRefresh.trySend(Unit)
         }
+    }
+
+    private fun refreshSavedConfirmations() {
+        val registry = WatchRegistry(this)
+        val node = registry.target
+        val watch = registry.list().firstOrNull { it.node == node }
+        confirmedSections = if (watch == null) emptySet()
+            else CollectionPreferences(this).confirmedSections(watch.id)
     }
 
     override fun onResume() {
         super.onResume()
         configurationMonitor?.cancel()
         watchConnected = false
-        confirmedSections = emptySet()
+        refreshSavedConfirmations()
         collectionStatusPrefs.registerOnSharedPreferenceChangeListener(statusListener)
         watchStatusPrefs.registerOnSharedPreferenceChangeListener(statusListener)
         configurationMonitor = lifecycleScope.launch {
             val context = this@MainActivity
-            val registry = WatchRegistry(context)
-            val prefs = CollectionPreferences(context)
             while (true) {
                 try {
                     val found = discoverWatches(context) { connected ->
                         watchConnected = connected
-                        if (!connected) confirmedSections = emptySet()
                     }
                     watchConnected = found.isNotEmpty()
-                    val node = registry.target
-                    val watchId = found.firstOrNull { it.ready && it.node == node }?.info?.optString("watchId")
-                    if (node == null || watchId.isNullOrBlank() || registry.pinned != null) {
-                        confirmedSections = emptySet()
-                    } else {
-                        // Discovery refreshes connectivity only. Confirmation is a saved receipt.
-                        confirmedSections = withContext(Dispatchers.IO) {
-                            if (registry.target == node && registry.pinned == null &&
-                                registry.list().any { it.node == node && it.id == watchId })
-                                prefs.confirmedSections(watchId)
-                            else emptySet()
-                        }
-                    }
+                    refreshSavedConfirmations()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     watchConnected = false
-                    confirmedSections = emptySet()
+                    refreshSavedConfirmations()
                 }
                 withTimeoutOrNull(10000L) { statusRefresh.receive() }
             }
@@ -449,7 +440,7 @@ fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLan
                             contentDescription = "Menu",
                             modifier = Modifier.size(32.dp)
                         )
-                        SetupStatusDot(watchConnected && configurationConfirmed, language,
+                        SetupStatusDot(configurationConfirmed, language,
                             modifier = Modifier.align(Alignment.TopEnd))
                     }
                 }
@@ -480,7 +471,7 @@ fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLan
                         leadingIcon = {
                             Icon(Icons.Filled.Settings, contentDescription = tr("Settings"))
                         },
-                        trailingIcon = { SetupStatusDot(watchConnected && configurationConfirmed, language) }
+                        trailingIcon = { SetupStatusDot(configurationConfirmed, language) }
                     )
                     DropdownMenuItem(
                         text = { Text(tr("About")) },

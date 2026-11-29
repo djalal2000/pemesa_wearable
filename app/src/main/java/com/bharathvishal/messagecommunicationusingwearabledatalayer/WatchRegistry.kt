@@ -9,9 +9,21 @@ internal data class RegisteredWatch(val node: String, val id: String, val name: 
 internal fun selectedReachableNode(selected: String?, pinned: String?, reachable: Collection<String>): String? =
     (pinned ?: selected)?.takeIf { it in reachable }
 
-/** Auto-select only an unambiguous single ready watch; never switch a pinned recording. */
+/** Keep the selected watch across transport loss; auto-select only on first discovery. */
 internal fun detectedSelection(selected: String?, pinned: String?, ready: Collection<String>): String? =
-    if (pinned != null) selected else selected?.takeIf { it in ready } ?: ready.singleOrNull()
+    if (pinned != null) selected else selected ?: ready.singleOrNull()
+
+/** Remember the selected/pinned identity offline without marking it as reachable. */
+internal fun rememberedWatches(old: List<RegisteredWatch>, detected: List<RegisteredWatch>,
+                               selected: String?, pinned: String?): List<RegisteredWatch> {
+    val retained = detected.distinctBy { it.node }.filterNot { item ->
+        item.node == pinned && old.any { it.node == pinned && it.id != item.id }
+    }.toMutableList()
+    for (node in listOfNotNull(selected, pinned).distinct()) {
+        if (retained.none { it.node == node }) old.firstOrNull { it.node == node }?.let(retained::add)
+    }
+    return retained
+}
 
 /** Configuration only. A pending or uncertain Start pins its destination across activity recreation. */
 internal class WatchRegistry(context: Context) {
@@ -37,12 +49,8 @@ internal class WatchRegistry(context: Context) {
     fun updateDetected(detected: List<RegisteredWatch>) = synchronized(lock) {
         val old = list()
         val pin = pinned
-        val next = detected.distinctBy { it.node }.mapNotNull { item ->
-            if (pin == item.node && old.any { it.node == pin && it.id != item.id }) null
-            else item
-        }.toMutableList()
-        if (pin != null && next.none { it.node == pin }) old.firstOrNull { it.node == pin }?.let { next.add(it) }
         val choice = detectedSelection(selected, pin, detected.map { it.node }.distinct())
+        val next = rememberedWatches(old, detected, choice, pin)
         val editor = prefs.edit().putString("watches", encoded(next))
         if (choice == null) editor.remove("selected") else editor.putString("selected", choice)
         editor.commit()
