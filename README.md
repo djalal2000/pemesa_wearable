@@ -80,7 +80,7 @@ Open PEMESA on both devices, grant the required sensor permissions on the watch,
 - Real-time activity annotation and fatigue assessment (0–5).
 - Smartwatch association, sensor selection, and acquisition settings. All signals are disabled by default on a fresh installation; Enable all selects available signals, and Disable all clears the selection. Save confirms the settings on the watch. Start requires at least one selected signal. Existing saved selections are retained.
 - InfluxDB configuration, connection monitoring, and technical diagnostics.
-- Collection history with per-session reports, CSV export, and local deletion.
+- Collection history with per-session reports, TXT export, and local deletion.
 - English and French interfaces.
 
 #### Main Interfaces
@@ -139,7 +139,7 @@ The watch sends measurements directly to InfluxDB over HTTPS.
 
 ### InfluxDB Configuration
 
-In **Settings > InfluxDB**, enter the HTTPS server URL, organization, activity bucket, wearable bucket, and API write token. Select **Save**. The button turns green once the selected watch confirms the configuration. Use Save separately in InfluxDB, Sensors and Acquisition, even when the defaults are unchanged. Each section turns green only after its own successful Save; changing a section invalidates only its own confirmation. InfluxDB must be configured first. All three sections must be confirmed before Start. Configuration is confirmed only by an explicit Save; Start checks the confirmed revision and the watch validates its stored version and digest, without transferring settings again. After updating from an older version, press Save in each of the three sections to establish separate confirmation receipts. To check server access before recording, open **Settings > Diagnostics > Analyze application**.
+In **Settings > InfluxDB**, enter the HTTPS server URL, organization, activity bucket, wearable bucket, and API write token. Select **Save**. The button turns green once the selected watch confirms the configuration. Use Save separately in InfluxDB, Sensors and Acquisition, even when the defaults are unchanged. Each section turns green only after its own successful Save; changing a section invalidates only its own confirmation. InfluxDB must be configured first. All three sections must be confirmed before Start. Configuration is confirmed only by an explicit Save; Start checks the confirmed revision and the watch validates its stored version and digest, without transferring settings again. After updating from an older version, press Save in each of the three sections to establish separate confirmation receipts. To check server access before recording, open **Settings > Diagnostics**.
 
 | Default bucket | Measurements |
 | --- | --- |
@@ -162,7 +162,7 @@ The watch can continue an active recording if the phone disconnects while the wa
 
 During Internet outages, pending measurements are buffered in RAM. The activity queue holds up to 32 waiting batches, and the wearable queue is limited to 2,048 pending records. Each in-flight batch has a five-minute retry budget. Data may be lost if buffers fill, retries fail, or the watch process stops.
 
-Stop confirms acquisition has ended and partial batches have been queued, not that all measurements have reached InfluxDB. No raw measurement data are permanently stored by the application on the watch. The phone saves verified session reports in Settings > History & cache. Refresh pending reports when the watch is available, export individual or all reports as CSV, or delete reports locally without affecting InfluxDB.
+Stop confirms acquisition has ended and partial batches have been queued, not that all measurements have reached InfluxDB. No raw measurement data are permanently stored by the application on the watch. The phone saves verified session reports in Settings > History. Pending reports refresh when the watch is available. Download individual or all reports as UTF-8 TXT, or delete local reports without affecting InfluxDB. Diagnostics runs automatically and offers Copy report and Clear; clearing the watch journal requires a connected watch configured by this phone.
 
 ## Best Practices
 

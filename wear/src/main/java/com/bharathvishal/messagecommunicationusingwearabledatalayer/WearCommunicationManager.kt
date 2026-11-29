@@ -406,6 +406,13 @@ class WearCommunicationManager(
                         .put("thermalStatus", thermalMonitor.status)
                         .put("writes", combinedWriteStatus())
                     if (request.optBoolean("journalOnly")) {
+                        if (request.optBoolean("clearJournal")) {
+                            val owner = withContext(Dispatchers.IO) { configurationStore.load(node) }
+                            if (owner != null) {
+                                HealthJournal.clear()
+                                reply.put("journalCleared", true)
+                            } else reply.put("journalCleared", false)
+                        }
                         reply.put("journalOnly", true)
                     } else if (sensorTimer != null || startJob?.isActive == true || transmit.pendingCount() > 0L) {
                         reply.put("busy", true)

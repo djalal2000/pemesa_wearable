@@ -98,7 +98,7 @@ internal fun SettingsScreen(language: String, onBack: () -> Unit, onLanguageClic
         "acquisition" -> ui("Acquisition", "Acquisition")
         "alerts" -> ui("Notifications", "Notifications")
         "diagnostics" -> "Diagnostics"
-        "storage" -> ui("History & cache", "Historique et cache")
+        "storage" -> ui("History", "Historique")
         else -> name(code)
     }
 
@@ -162,7 +162,7 @@ internal fun SettingsScreen(language: String, onBack: () -> Unit, onLanguageClic
                         icon = Icons.Filled.Notifications, onClick = { selectedCode = "alerts" })
                     SettingsRow(title = "Diagnostics", subtitle = ui("Test and troubleshoot", "Tester et résoudre les problèmes"),
                         icon = Icons.Filled.Build, onClick = { selectedCode = "diagnostics" })
-                    SettingsRow(title = ui("History & cache", "Historique et cache"), subtitle = ui("Session reports, saved suggestions and cache", "Bilans de collecte, suggestions et cache"),
+                    SettingsRow(title = ui("History", "Historique"), subtitle = ui("Collection reports", "Bilans de collecte"),
                         icon = Icons.Filled.Storage, onClick = { selectedCode = "storage" })
                 } else if (code == "professions") {
                     SectionHeading(ui("Choose a profession", "Choisir un métier"))
@@ -185,9 +185,9 @@ internal fun SettingsScreen(language: String, onBack: () -> Unit, onLanguageClic
                 } else if (code == "sensors") {
                     SensorSettings(language)
                 } else if (code == "storage") {
-                    StorageSettings(language)
+                    SessionHistoryPanel(language)
                 } else if (code == "diagnostics") {
-                    DiagnosticsSettings(language, onNavigate = { selectedCode = it })
+                    DiagnosticsSettings(language)
                 } else if (code in setOf("acquisition", "alerts")) {
                     AdvancedSettings(requireNotNull(code), language)
                 } else {

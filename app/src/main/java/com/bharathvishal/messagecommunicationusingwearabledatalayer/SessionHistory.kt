@@ -39,50 +39,39 @@ internal fun validSessionReport(data: JSONObject): Boolean = runCatching {
     true
 }.getOrDefault(false)
 
-/** Stable machine-readable columns; timestamps are Unix milliseconds (UTC). */
-internal fun sessionReportsCsv(reports: List<SessionReport>): String {
-    val columns = listOf(
-        "session_id" to "session", "watch_id" to "watchId",
-        "started_at_epoch_ms" to "startedAt", "ended_at_epoch_ms" to "endedAt",
-        "total_duration_ms_including_pauses" to "durationMs",
-        "target_hz" to "hz", "timer_samples" to "samples",
-        "activity_records_accepted" to "activityAccepted",
-        "activity_records_unconfirmed" to "activityUnconfirmed",
-        "activity_records_pending" to "activityPending",
-        "wearable_records_accepted" to "wearableAccepted",
-        "wearable_records_unconfirmed" to "wearableUnconfirmed",
-        "wearable_records_pending" to "wearablePending",
-        "pending_batches" to "pendingBatches",
-        "battery_start_percent" to "batteryStart", "battery_end_percent" to "batteryEnd",
-        "stop_verified" to "stopVerified"
-    )
-    fun escaped(value: String): String {
-        // CSV quoting and spreadsheet formula protection.
-        val safe = if (value.firstOrNull() in listOf('=', '+', '-', '@', '\t', '\r', '\n')) "'$value" else value
-        return "\"" + safe.replace("\"", "\"\"") + "\""
-    }
-    return buildString {
-        append(columns.joinToString(",") { it.first })
-        append(",transmission_status\r\n")
-        for (report in reports) {
-            val data = report.data
-            append(columns.joinToString(",") { (_, key) ->
-                when (key) {
-                    "session", "watchId" -> escaped(data.getString(key))
-                    "stopVerified" -> data.getBoolean(key).toString()
-                    "batteryStart", "batteryEnd" -> data.getInt(key).takeIf { it >= 0 }?.toString() ?: ""
-                    else -> data.getLong(key).toString()
-                }
-            })
-            val status = when {
-                report.pending > 0 -> "PENDING"
-                report.unconfirmed > 0 -> "UNCONFIRMED"
-                data.getLong("activityAccepted") + data.getLong("wearableAccepted") == 0L -> "NO_CONFIRMED_WRITES"
-                else -> "ALL_SUBMITTED_WRITES_ACCEPTED"
-            }
-            append(',').append(status).append("\r\n")
+/** Human-readable UTF-8 session report. No raw measurements or credentials. */
+internal fun sessionReportsText(reports: List<SessionReport>): String = buildString {
+    appendLine("PEMESA — Collection reports")
+    for (report in reports) {
+        val data = report.data
+        appendLine()
+        appendLine("Session: ${report.id}")
+        appendLine("Watch: ${data.getString("watchId")}")
+        appendLine("Start: ${Date(data.getLong("startedAt"))}")
+        appendLine("End: ${Date(data.getLong("endedAt"))}")
+        appendLine("Start (epoch ms): ${data.getLong("startedAt")}")
+        appendLine("End (epoch ms): ${data.getLong("endedAt")}")
+        appendLine("Duration (ms, including pauses): ${data.getLong("durationMs")}")
+        appendLine("Target frequency (Hz): ${data.getLong("hz")}")
+        appendLine("Timer samples: ${data.getLong("samples")}")
+        for (bucket in listOf("activity", "wearable")) {
+            appendLine("$bucket accepted: ${data.getLong(bucket + "Accepted")}")
+            appendLine("$bucket unconfirmed: ${data.getLong(bucket + "Unconfirmed")}")
+            appendLine("$bucket pending: ${data.getLong(bucket + "Pending")}")
         }
+        appendLine("Pending batches: ${report.pending}")
+        appendLine("Battery start: ${data.getInt("batteryStart").takeIf { it >= 0 }?.let { "$it %" } ?: "—"}")
+        appendLine("Battery end: ${data.getInt("batteryEnd").takeIf { it >= 0 }?.let { "$it %" } ?: "—"}")
+        appendLine("Stop verified: ${data.getBoolean("stopVerified")}")
+        appendLine("Transmission: " + when {
+            report.pending > 0 -> "PENDING"
+            report.unconfirmed > 0 -> "UNCONFIRMED"
+            data.getLong("activityAccepted") + data.getLong("wearableAccepted") == 0L -> "NO_CONFIRMED_WRITES"
+            else -> "ALL_SUBMITTED_WRITES_ACCEPTED"
+        })
     }
+    appendLine()
+    appendLine("Accepted counts reflect HTTP responses; timer samples are not individual sensor events.")
 }
 
 /** Dedicated local history, not the server suggestion history and never InfluxDB deletion. */
@@ -159,7 +148,7 @@ internal fun SessionHistoryPanel(language: String) {
     var expanded by remember { mutableStateOf(setOf<String>()) }
     // Keep only the selection in saved state; load the actual report from local storage.
     var exportTarget by rememberSaveable { mutableStateOf<String?>(null) }
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         val selection = exportTarget
         exportTarget = null
         if (uri != null && selection != null) {
@@ -172,14 +161,12 @@ internal fun SessionHistoryPanel(language: String) {
                         else runCatching {
                             val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Cannot open export")
                             stream.use {
-                                // UTF-8 BOM helps spreadsheet applications recognize the encoding.
-                                it.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
-                                it.write(sessionReportsCsv(reports).toByteArray(Charsets.UTF_8))
+                                it.write(sessionReportsText(reports).toByteArray(Charsets.UTF_8))
                             }
                         }.isSuccess
                     }
-                    notice = if (ok) t("CSV saved.", "Fichier CSV enregistré.")
-                    else t("Could not save CSV.", "Impossible d’enregistrer le CSV.")
+                    notice = if (ok) t("Report saved.", "Rapport enregistré.")
+                    else t("Save failed.", "Échec de l’enregistrement.")
                 } finally { busy = false }
             }
         }
@@ -189,7 +176,7 @@ internal fun SessionHistoryPanel(language: String) {
         if (busy || exportTarget != null) return
         exportTarget = selection
         notice = ""
-        val filename = if (selection == "all") "PEMESA_collectes.csv" else "PEMESA_collecte_$selection.csv"
+        val filename = if (selection == "all") "PEMESA_collectes.txt" else "PEMESA_collecte_$selection.txt"
         try { exportLauncher.launch(filename) }
         catch (_: Exception) {
             exportTarget = null
@@ -209,16 +196,11 @@ internal fun SessionHistoryPanel(language: String) {
                 else if (!withContext(Dispatchers.IO) { history.save(item.node, data, onlyExisting = true) }) unavailable = true
             }
             reload()
-            notice = if (unavailable) t("Some reports could not be refreshed. Reopen PEMESA on the corresponding watch.",
-                "Certains bilans n’ont pas pu être actualisés. Rouvrez PEMESA sur la montre correspondante.") else ""
+            notice = if (unavailable) t("Some reports are pending.", "Certains bilans sont en attente.") else ""
         } finally { busy = false }
     }
     LaunchedEffect(history) { refresh() }
 
-    Text(t("Collection history", "Historique des collectes"), style = MaterialTheme.typography.titleLarge)
-    Text(t("Reports saved after verified Stop. Delete removes only the local report, not InfluxDB measurements.",
-        "Bilans enregistrés après confirmation de Stop. La suppression efface uniquement le bilan local, pas les mesures InfluxDB."),
-        style = MaterialTheme.typography.bodySmall)
     if (items.isEmpty() && !busy) Text(t("No completed sessions", "Aucune collecte terminée"))
     for (item in items) {
         val data = item.data
@@ -240,10 +222,8 @@ internal fun SessionHistoryPanel(language: String) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(DateFormat.getDateTimeInstance().format(Date(data.getLong("startedAt"))),
                     style = MaterialTheme.typography.titleMedium)
-                Text(t("Stop verified on watch", "Arrêt vérifié sur la montre"))
                 Text(status, color = statusColor)
                 Text(t("Session duration: ", "Durée totale : ") + time)
-                Text(t("Timer samples: ", "Échantillons du timer : ") + data.getLong("samples"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
                         expanded = if (item.id in expanded) expanded - item.id else expanded + item.id
@@ -251,7 +231,7 @@ internal fun SessionHistoryPanel(language: String) {
                     TextButton(enabled = !busy, onClick = { target = item.id }) { Text(t("Delete", "Supprimer")) }
                 }
                 OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && exportTarget == null,
-                    onClick = { export(item.id) }) { Text(t("Download CSV", "Télécharger le CSV")) }
+                    onClick = { export(item.id) }) { Text(t("Download .txt", "Télécharger .txt")) }
                 if (item.id in expanded) {
                     Text(t("Session ID: ", "ID de session : ") + item.id, style = MaterialTheme.typography.bodySmall)
                     Text(t("Target frequency: ", "Fréquence demandée : ") + data.getLong("hz") + " Hz")
@@ -262,9 +242,6 @@ internal fun SessionHistoryPanel(language: String) {
                     fun battery(key: String) = data.getInt(key).let { if (it < 0) "—" else "$it %" }
                     Text(t("Watch battery at start: ", "Batterie montre au début : ") + battery("batteryStart"))
                     Text(t("Watch battery at Stop: ", "Batterie montre à Stop : ") + battery("batteryEnd"))
-                    Text(t("Counts reflect HTTP acceptance, not an independent database readback. Timer samples are not individual sensor events.",
-                        "Les compteurs reflètent les réponses HTTP, pas une relecture indépendante de la base. Les échantillons du timer ne sont pas des événements individuels de capteur."),
-                        style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -274,10 +251,7 @@ internal fun SessionHistoryPanel(language: String) {
         Text(t("Refresh reports", "Actualiser les bilans"))
     }
     OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && exportTarget == null && items.isNotEmpty(),
-        onClick = { export("all") }) { Text(t("Download all reports (CSV)", "Télécharger tous les bilans (CSV)")) }
-    Text(t("Exports contain the saved report snapshot, not raw sensor measurements. Refresh pending reports before exporting if possible.",
-        "L’export contient les bilans enregistrés, pas les mesures brutes. Actualisez les bilans en attente avant de télécharger si possible."),
-        style = MaterialTheme.typography.bodySmall)
+        onClick = { export("all") }) { Text(t("Download all (.txt)", "Tout télécharger (.txt)")) }
     TextButton(enabled = !busy && items.isNotEmpty(), onClick = { target = "all" }) {
         Text(t("Delete all reports", "Supprimer tous les bilans"))
     }
