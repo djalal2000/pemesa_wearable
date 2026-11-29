@@ -21,16 +21,13 @@ internal fun AdvancedSettings(page: String, language: String) {
     var notice by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var confirmed by remember { mutableStateOf(false) }
-    LaunchedEffect(page) {
-        if (page == "acquisition") confirmed = ConfigurationSync.inspectLocal(context).result == "CONFIRMED"
-    }
-    fun save(action: () -> Boolean) {
+     fun save(action: () -> Boolean) {
         busy = true
         scope.launch {
             try {
                 val ok = withContext(Dispatchers.IO) { runCatching(action).getOrDefault(false) }
                 notice = if (ok && page == "acquisition") {
-                    val result = ConfigurationSync.saveAndConfirm(context)
+                    val result = ConfigurationSync.saveAndConfirm(context, ConfigSection.ACQUISITION)
                     confirmed = result == ConfigSyncResult.CONFIRMED
                     ConfigurationSync.message(result, language == AppLanguage.FRENCH)
                 } else if (ok) t("Saved", "Enregistré") else t("Operation failed. Check the settings.", "Échec. Vérifiez les paramètres.")
@@ -41,6 +38,10 @@ internal fun AdvancedSettings(page: String, language: String) {
         "acquisition" -> {
             var hz by remember { mutableStateOf(prefs.hz) }
             var interval by remember { mutableStateOf(prefs.interval) }
+            LaunchedEffect(page) {
+                val view = ConfigurationSync.inspectLocal(context, ConfigSection.ACQUISITION)
+                confirmed = hz == view.hz && interval == view.interval && view.result == "CONFIRMED"
+            }
             Text(t("Save synchronizes the watch. Changes apply at the next Start. Defaults: 50 Hz and 10 seconds.",
                 "Save synchronise la montre. Les changements s’appliquent au prochain Start. Valeurs d’origine : 50 Hz et 10 secondes."))
             Text(t("Sampling frequency", "Fréquence d’échantillonnage"), style = MaterialTheme.typography.titleMedium)

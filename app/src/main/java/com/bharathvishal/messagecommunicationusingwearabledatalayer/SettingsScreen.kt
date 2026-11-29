@@ -32,7 +32,7 @@ private val SettingsPistachio = Color(0xFFD6EDA5)
 @Composable
 internal fun SettingsScreen(language: String, onBack: () -> Unit, onLanguageClick: () -> Unit,
                             initialPage: String? = null, watchConnected: Boolean = false,
-                            configurationConfirmed: Boolean = false) {
+                            confirmedSections: Set<ConfigSection> = emptySet()) {
     val context = LocalContext.current
     val namePrefs = remember(context) {
         context.getSharedPreferences(PROFESSION_NAMES_PREFERENCES, Context.MODE_PRIVATE)
@@ -143,13 +143,13 @@ internal fun SettingsScreen(language: String, onBack: () -> Unit, onLanguageClic
                         connectionStatus = true, onClick = { selectedCode = "watches" })
                     SectionHeading(ui("Data collection", "Collecte des données"))
                     SettingsRow(title = "InfluxDB", subtitle = ui("Server, organization, buckets and API token", "Serveur, organisation, buckets et jeton API"),
-                        icon = Icons.Filled.Storage, status = configurationConfirmed, statusLanguage = language,
+                        icon = Icons.Filled.Storage, status = ConfigSection.SERVER in confirmedSections, statusLanguage = language,
                         onClick = { selectedCode = "server" })
                     SettingsRow(title = ui("Sensors", "Capteurs"), subtitle = ui("Choose signals to collect", "Choisir les signaux à collecter"),
-                        icon = Icons.Filled.Tune, status = configurationConfirmed, statusLanguage = language,
+                        icon = Icons.Filled.Tune, status = ConfigSection.SENSORS in confirmedSections, statusLanguage = language,
                         onClick = { selectedCode = "sensors" })
                     SettingsRow(title = ui("Acquisition", "Acquisition"), subtitle = ui("Sampling and transmission", "Fréquence et transmission"),
-                        icon = Icons.Filled.Tune, status = configurationConfirmed, statusLanguage = language,
+                        icon = Icons.Filled.Tune, status = ConfigSection.ACQUISITION in confirmedSections, statusLanguage = language,
                         onClick = { selectedCode = "acquisition" })
                     SectionHeading(ui("Customization", "Personnalisation"))
                     SettingsRow(

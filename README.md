@@ -139,7 +139,7 @@ The watch sends measurements directly to InfluxDB over HTTPS.
 
 ### InfluxDB Configuration
 
-In **Settings > InfluxDB**, enter the HTTPS server URL, organization, activity bucket, wearable bucket, and API write token. Select **Save**. The button turns green once the selected watch confirms the configuration. Use Save in Sensors or Acquisition after editing those settings. Configuration is confirmed only by an explicit Save; Start checks the confirmed revision and the watch validates its stored version and digest, without transferring settings again. After updating from an older version, press Save once to establish the new confirmation receipt. To check server access before recording, open **Settings > Diagnostics > Analyze application**.
+In **Settings > InfluxDB**, enter the HTTPS server URL, organization, activity bucket, wearable bucket, and API write token. Select **Save**. The button turns green once the selected watch confirms the configuration. Use Save separately in InfluxDB, Sensors and Acquisition, even when the defaults are unchanged. Each section turns green only after its own successful Save; changing a section invalidates only its own confirmation. InfluxDB must be configured first. All three sections must be confirmed before Start. Configuration is confirmed only by an explicit Save; Start checks the confirmed revision and the watch validates its stored version and digest, without transferring settings again. After updating from an older version, press Save in each of the three sections to establish separate confirmation receipts. To check server access before recording, open **Settings > Diagnostics > Analyze application**.
 
 | Default bucket | Measurements |
 | --- | --- |

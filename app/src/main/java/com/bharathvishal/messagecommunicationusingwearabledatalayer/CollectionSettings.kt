@@ -88,7 +88,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
         token = if (savedToken && destination == savedTarget) "" else defaultToken(url, org)
     }
     suspend fun refreshConfirmation() {
-        current = try { ConfigurationSync.inspectLocal(context) }
+        current = try { ConfigurationSync.inspectLocal(context, ConfigSection.SERVER) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }
     }
@@ -175,7 +175,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
                         reloadDraft()
                         editing = false
                         history = withContext(Dispatchers.IO) { prefs.serverHistory() }
-                        val result = ConfigurationSync.saveAndConfirm(context)
+                        val result = ConfigurationSync.saveAndConfirm(context, ConfigSection.SERVER)
                         notice = ConfigurationSync.message(result, language == AppLanguage.FRENCH)
                         refreshConfirmation()
                     }
@@ -254,7 +254,8 @@ internal fun SensorSettings(language: String) {
     var confirmed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
-        confirmed = ConfigurationSync.inspectLocal(context).result == "CONFIRMED"
+        val view = ConfigurationSync.inspectLocal(context, ConfigSection.SENSORS)
+        confirmed = selected == view.sensors && view.result == "CONFIRMED"
     }
     val names = listOf(t("Accelerometer","Accéléromètre"), t("Gyroscope","Gyroscope"), t("Gravity","Gravité"),
         t("Linear acceleration","Accélération linéaire"), t("Rotation vector","Vecteur de rotation"),
@@ -282,7 +283,7 @@ internal fun SensorSettings(language: String) {
             try {
                 val ok = withContext(Dispatchers.IO) { prefs.saveSensors(snapshot) }
                 if (ok) {
-                    val result = ConfigurationSync.saveAndConfirm(context)
+                    val result = ConfigurationSync.saveAndConfirm(context, ConfigSection.SENSORS)
                     confirmed = result == ConfigSyncResult.CONFIRMED
                     notice = ConfigurationSync.message(result, language == AppLanguage.FRENCH)
                 } else notice = t("Save failed","Échec de l’enregistrement")

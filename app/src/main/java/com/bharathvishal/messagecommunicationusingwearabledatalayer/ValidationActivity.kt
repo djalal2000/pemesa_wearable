@@ -395,8 +395,8 @@ class ValidationActivity : AppCompatActivity() {
                             ConfigurationSync.confirmedForStart(this@ValidationActivity, node, snapshot)
                         }
                         if (!confirmed) {
-                            commandNotice("Configuration not confirmed. Open Settings and press Save.",
-                                "Configuration non confirmée. Ouvrez les paramètres et appuyez sur Enregistrer.")
+                            commandNotice("Confirm InfluxDB, Sensors and Acquisition separately with Save before starting.",
+                                "Confirmez séparément InfluxDB, Capteurs et Acquisition avec Enregistrer avant de démarrer.")
                             node?.let { WatchRegistry(this@ValidationActivity).release(it) }
                             applyStoppedState()
                             onFailure()

@@ -12,6 +12,12 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 import org.json.JSONArray
 
+internal enum class ConfigSection(val receiptKey: String) {
+    SERVER("confirmed_section_server"),
+    SENSORS("confirmed_section_sensors"),
+    ACQUISITION("confirmed_section_acquisition")
+}
+
 /** Only settings are persisted; no acquired measurements. */
 internal class CollectionPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("pemesa_collection_v2", Context.MODE_PRIVATE)
@@ -32,14 +38,35 @@ internal class CollectionPreferences(context: Context) {
             receipt.optLong("confirmedAt", 0L) else 0L
     }
 
-    fun recordConfirmation(watchId: String, version: String): Boolean = synchronized(configLock) {
-        if (watchId.isBlank() || version != versionLocked() || !serverConfigured) return@synchronized false
-        prefs.edit().putString("confirmed_config", JSONObject().put("watchId", watchId)
-            .put("version", version).put("confirmedAt", System.currentTimeMillis()).toString()).commit()
+    private fun sectionConfirmedAtLocked(watchId: String, section: ConfigSection): Long {
+        if (watchId.isBlank() || (section == ConfigSection.SERVER && !serverConfigured)) return 0L
+        val receipt = runCatching { JSONObject(prefs.getString(section.receiptKey, "") ?: "") }.getOrNull()
+        return if (receipt?.optString("watchId") == watchId) receipt.optLong("confirmedAt", 0L) else 0L
     }
 
-    fun clearConfirmation(): Boolean = synchronized(configLock) {
-        prefs.edit().remove("confirmed_config").commit()
+    fun sectionConfirmedAt(watchId: String, section: ConfigSection): Long = synchronized(configLock) {
+        sectionConfirmedAtLocked(watchId, section)
+    }
+
+    fun confirmedSections(watchId: String): Set<ConfigSection> = synchronized(configLock) {
+        ConfigSection.entries.filter { sectionConfirmedAtLocked(watchId, it) > 0L }.toSet()
+    }
+
+    fun allConfirmed(watchId: String, version: String): Boolean = synchronized(configLock) {
+        confirmedAt(watchId, version) > 0L && ConfigSection.entries.all { sectionConfirmedAtLocked(watchId, it) > 0L }
+    }
+
+    fun recordConfirmation(watchId: String, version: String, section: ConfigSection): Boolean = synchronized(configLock) {
+        if (watchId.isBlank() || version != versionLocked() || !serverConfigured) return@synchronized false
+        val now = System.currentTimeMillis()
+        prefs.edit().putString("confirmed_config", JSONObject().put("watchId", watchId)
+            .put("version", version).put("confirmedAt", now).toString())
+            .putString(section.receiptKey, JSONObject().put("watchId", watchId)
+                .put("confirmedAt", now).toString()).commit()
+    }
+
+    fun clearConfirmation(section: ConfigSection): Boolean = synchronized(configLock) {
+        prefs.edit().remove("confirmed_config").remove(section.receiptKey).commit()
     }
     val custom: Boolean get() = prefs.getBoolean("custom", false)
     val url: String get() = prefs.getString("url", "") ?: ""
@@ -59,7 +86,9 @@ internal class CollectionPreferences(context: Context) {
     val vibration: Boolean get() = prefs.getBoolean("vibration", false)
     fun saveAcquisition(hz: Int, interval: Int): Boolean = synchronized(configLock) {
         validAcquisition(hz, interval) && ((this.hz == hz && this.interval == interval) ||
-            prefs.edit().putInt("hz", hz).putInt("interval", interval).putString("config_version", nextVersion()).commit())
+            prefs.edit().putInt("hz", hz).putInt("interval", interval)
+                .remove(ConfigSection.ACQUISITION.receiptKey).remove("confirmed_config")
+                .putString("config_version", nextVersion()).commit())
     }
     fun saveStudy(project: String, experiment: String, site: String, protocol: String): Boolean =
         listOf(project, experiment, site, protocol).all { it.length <= 120 && it.none(Char::isISOControl) } &&
@@ -82,7 +111,12 @@ internal class CollectionPreferences(context: Context) {
         prefs.edit().putInt("hz", frequency).putInt("interval", seconds)
             .putStringSet("sensors", keys).putBoolean("vibration", input.getBoolean("vibration"))
             .putString("config_version", nextVersion())
-            .apply { study.forEach { (key, value) -> putString(key, value) } }.commit()
+            .apply {
+                if (keys != sensors) remove(ConfigSection.SENSORS.receiptKey)
+                if (frequency != hz || seconds != interval) remove(ConfigSection.ACQUISITION.receiptKey)
+                remove("confirmed_config")
+                study.forEach { (key, value) -> putString(key, value) }
+            }.commit()
     }.getOrDefault(false) }
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -164,15 +198,25 @@ internal class CollectionPreferences(context: Context) {
             .putString("activity", activity).putString("wearable", wearable).putString("token", encrypt(selected))
             .putString("server_history", encrypt(updated.toString()))
             .putInt("hz", frequency).putInt("interval", seconds).putStringSet("sensors", keys.toSet())
+            .remove(ConfigSection.SERVER.receiptKey).remove("confirmed_config")
+            .apply {
+                if (keys != this@CollectionPreferences.sensors) remove(ConfigSection.SENSORS.receiptKey)
+                if (frequency != this@CollectionPreferences.hz || seconds != this@CollectionPreferences.interval)
+                    remove(ConfigSection.ACQUISITION.receiptKey)
+            }
             .putString("config_version", nextVersion()).commit()
     }.getOrDefault(false) }
     fun resetServer(): Boolean = synchronized(configLock) {
         prefs.edit().remove("custom").remove("url").remove("org")
-            .remove("activity").remove("wearable").remove("token").putString("config_version", nextVersion()).commit()
+            .remove("activity").remove("wearable").remove("token")
+            .remove(ConfigSection.SERVER.receiptKey).remove("confirmed_config")
+            .putString("config_version", nextVersion()).commit()
     }
     fun saveSensors(keys: Set<String>): Boolean = synchronized(configLock) {
         validSensorConfiguration(keys) && (sensors == keys ||
-            prefs.edit().putStringSet("sensors", keys.toSet()).putString("config_version", nextVersion()).commit())
+            prefs.edit().putStringSet("sensors", keys.toSet())
+                .remove(ConfigSection.SENSORS.receiptKey).remove("confirmed_config")
+                .putString("config_version", nextVersion()).commit())
     }
     fun configuration(): ConfigSnapshot = synchronized(configLock) {
         require(validSensorConfiguration(sensors) && validAcquisition(hz, interval))

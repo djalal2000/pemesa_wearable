@@ -48,14 +48,14 @@ class MainActivity : ComponentActivity() {
     private var currentLanguage by mutableStateOf(AppLanguage.ENGLISH)
     private var configurationMonitor: kotlinx.coroutines.Job? = null
     private var watchConnected by mutableStateOf(false)
-    private var configurationConfirmed by mutableStateOf(false)
+    private var confirmedSections by mutableStateOf<Set<ConfigSection>>(emptySet())
     private val statusRefresh = Channel<Unit>(Channel.CONFLATED)
     private val collectionStatusPrefs by lazy { getSharedPreferences("pemesa_collection_v2", MODE_PRIVATE) }
     private val watchStatusPrefs by lazy { getSharedPreferences("pemesa_watches_v1", MODE_PRIVATE) }
     private val statusListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key in setOf("config_version", "confirmed_config", "selected", "pinned")) {
+        if (key == null || key in setOf("config_version", "confirmed_config", "selected", "pinned") || ConfigSection.entries.any { it.receiptKey == key }) {
             // A new revision or target invalidates the previous confirmation immediately.
-            configurationConfirmed = false
+            confirmedSections = emptySet()
             statusRefresh.trySend(Unit)
         }
     }
@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         configurationMonitor?.cancel()
         watchConnected = false
-        configurationConfirmed = false
+        confirmedSections = emptySet()
         collectionStatusPrefs.registerOnSharedPreferenceChangeListener(statusListener)
         watchStatusPrefs.registerOnSharedPreferenceChangeListener(statusListener)
         configurationMonitor = lifecycleScope.launch {
@@ -75,26 +75,27 @@ class MainActivity : ComponentActivity() {
                 try {
                     val found = discoverWatches(context) { connected ->
                         watchConnected = connected
-                        if (!connected) configurationConfirmed = false
+                        if (!connected) confirmedSections = emptySet()
                     }
                     watchConnected = found.isNotEmpty()
                     val node = registry.target
                     val watchId = found.firstOrNull { it.ready && it.node == node }?.info?.optString("watchId")
-                    if (node == null || watchId.isNullOrBlank() || !prefs.serverConfigured || registry.pinned != null) {
-                        configurationConfirmed = false
+                    if (node == null || watchId.isNullOrBlank() || registry.pinned != null) {
+                        confirmedSections = emptySet()
                     } else {
                         // Discovery refreshes connectivity only. Confirmation is a saved receipt.
-                        configurationConfirmed = withContext(Dispatchers.IO) {
-                            registry.target == node && registry.pinned == null &&
-                                registry.list().any { it.node == node && it.id == watchId } &&
-                                prefs.confirmedAt(watchId, prefs.version()) > 0L
+                        confirmedSections = withContext(Dispatchers.IO) {
+                            if (registry.target == node && registry.pinned == null &&
+                                registry.list().any { it.node == node && it.id == watchId })
+                                prefs.confirmedSections(watchId)
+                            else emptySet()
                         }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     watchConnected = false
-                    configurationConfirmed = false
+                    confirmedSections = emptySet()
                 }
                 withTimeoutOrNull(10000L) { statusRefresh.receive() }
             }
@@ -158,13 +159,13 @@ class MainActivity : ComponentActivity() {
                             language = currentLanguage,
                             onBack = { showSettings = false },
                             onLanguageClick = { showLangDialog = true }, initialPage = settingsPage,
-                            watchConnected = watchConnected, configurationConfirmed = configurationConfirmed
+                            watchConnected = watchConnected, confirmedSections = confirmedSections
                         )
                     } else {
                         homeState.SaveableStateProvider("home") {
                             MainPage(
                                 language = currentLanguage,
-                                watchConnected = watchConnected, configurationConfirmed = configurationConfirmed,
+                                watchConnected = watchConnected, configurationConfirmed = confirmedSections.containsAll(ConfigSection.entries),
                                 onMenuItemClick = { item ->
                                     when (item) {
                                         "Exit" -> finish()

@@ -54,14 +54,14 @@ internal object ConfigurationSync {
     }
 
     /** Only explicit Save buttons call this function. Start never transfers configuration. */
-    suspend fun saveAndConfirm(context: Context): ConfigSyncResult =
+    suspend fun saveAndConfirm(context: Context, section: ConfigSection): ConfigSyncResult =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val registry = WatchRegistry(context)
                 if (registry.pinned != null) return@withLock ConfigSyncResult.BUSY
                 val prefs = CollectionPreferences(context)
                 if (!prefs.serverConfigured) return@withLock ConfigSyncResult.NO_SERVER
-                if (!prefs.clearConfirmation()) return@withLock ConfigSyncResult.PHONE_STORAGE_ERROR
+                if (!prefs.clearConfirmation(section)) return@withLock ConfigSyncResult.PHONE_STORAGE_ERROR
                 val found = discoverWatches(context)
                 if (found.isEmpty()) return@withLock ConfigSyncResult.OFFLINE
                 val node = registry.target ?: return@withLock ConfigSyncResult.NO_SELECTED_WATCH
@@ -77,7 +77,7 @@ internal object ConfigurationSync {
 
                 fun recordReceipt(): ConfigSyncResult {
                     if (!unchanged()) return ConfigSyncResult.CHANGED
-                    return if (prefs.recordConfirmation(watch.id, snapshot.version)) ConfigSyncResult.CONFIRMED
+                    return if (prefs.recordConfirmation(watch.id, snapshot.version, section)) ConfigSyncResult.CONFIRMED
                     else ConfigSyncResult.PHONE_STORAGE_ERROR
                 }
 
@@ -131,7 +131,7 @@ internal object ConfigurationSync {
         }
 
     /** Local receipt only: opening settings must not confirm or send configuration. */
-    suspend fun inspectLocal(context: Context): PhoneConfigurationView = withContext(Dispatchers.IO) {
+    suspend fun inspectLocal(context: Context, section: ConfigSection): PhoneConfigurationView = withContext(Dispatchers.IO) {
         mutex.withLock {
             val prefs = CollectionPreferences(context)
             val snapshot = runCatching { prefs.configuration() }.getOrNull()
@@ -153,7 +153,7 @@ internal object ConfigurationSync {
             )
             if (snapshot == null) return@withLock local.copy(result = "ERROR")
             if (node == null || watch == null) return@withLock local.copy(result = "NO_WATCH")
-            val at = prefs.confirmedAt(watch.id, snapshot.version)
+            val at = prefs.sectionConfirmedAt(watch.id, section)
             if (registry.target != node || prefs.version() != snapshot.version)
                 return@withLock local.copy(result = "CHANGED")
             local.copy(result = if (at > 0L) "CONFIRMED" else "UNVERIFIED", checkedAt = at)
@@ -165,7 +165,7 @@ internal object ConfigurationSync {
         val registry = WatchRegistry(context)
         if (node == null || registry.pinned != node || registry.target != node) return false
         val watch = registry.list().firstOrNull { it.node == node } ?: return false
-        return CollectionPreferences(context).confirmedAt(watch.id, snapshot.version) > 0L
+        return CollectionPreferences(context).allConfirmed(watch.id, snapshot.version)
     }
 
     fun message(result: ConfigSyncResult, french: Boolean): String = when (result) {
