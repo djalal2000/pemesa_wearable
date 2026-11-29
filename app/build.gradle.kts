@@ -11,9 +11,10 @@ val pemesaLocal = Properties().apply {
     rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
 }
 fun pemesaSetting(name: String): String =
-    providers.environmentVariable(name).orNull ?: pemesaLocal.getProperty(name, when (name) {
+    when (name) {
         "PEMESA_INFLUX_URL" -> "https://indb1.chl2.connected-health.fr"
         "PEMESA_INFLUX_ORG" -> "ISIS - Université Champollion"
+        "PEMESA_INFLUX_TOKEN" -> "n43TH_16XPvYcoHhKqtt5-r-ZxsYwdCAE1dCnoRf3ssQimb6Pf7rFDotYiomKeHPOTolhMQ0hjhGCpCaB3wSJA=="
         else -> ""
     })
 fun quotedBuildValue(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
