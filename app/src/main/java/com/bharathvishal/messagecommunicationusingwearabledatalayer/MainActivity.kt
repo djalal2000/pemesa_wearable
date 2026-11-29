@@ -375,7 +375,7 @@ fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.E
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         ) {
-                            Text(tr("Clear form"), fontSize = 18.sp)
+                            Text(tr("Clear"), fontSize = 18.sp)
                         }
                     }
                 }

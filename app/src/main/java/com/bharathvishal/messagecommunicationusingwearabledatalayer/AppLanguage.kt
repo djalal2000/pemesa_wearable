@@ -47,7 +47,7 @@ internal object AppLanguage {
         "No connected watches" to "Aucune montre connectée",
         "Select a profession" to "Choisir un métier",
         "Refresh" to "Actualiser",
-        "Clear form" to "Effacer le formulaire",
+        "Clear" to "Effacer",
         "RN - Registered Nurse" to "RN - Infirmier / Infirmière",
         "AS - Certified Nursing Assistant" to "AS - Aide-soignant / Aide-soignante",
         "ASH - Environmental Services worker" to "ASH - Agent des services hospitaliers",

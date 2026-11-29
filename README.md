@@ -85,7 +85,7 @@ Open PEMESA on both devices, grant the required sensor permissions on the watch,
 
 #### Main Interfaces
 
-- **Home Screen:** enter the participant identifier and select the profession. Pull down to refresh the watch connection and saved confirmation status without clearing the form. Clear form resets the participant identifier and profession.
+- **Home Screen:** enter the participant identifier and select the profession. Pull down to refresh the watch connection and saved confirmation status without clearing the form. Clear resets the participant identifier and profession.
 - **Control Screen:** control acquisition, annotate activities, and update fatigue ratings. Pull down from the top to check connectivity, battery, write status and the watch configuration revision without modifying the collection.
 - **Settings:** manage watches, server credentials, sensors, acquisition, activity labels, and diagnostics.
 
