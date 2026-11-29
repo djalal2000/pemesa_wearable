@@ -188,3 +188,5 @@ Development team: djalal.bouchekif@irit.fr
 ## License
 
 Apache License, Version 2.0. See [LICENSE](LICENSE).
+
+The middle Refresh button on the recording screen updates connection, battery and InfluxDB write status, and reads the selected watch's stored configuration revision. It does not stop recording, transfer settings or grant new confirmation receipts. If an idle watch has lost a previously confirmed revision, the phone requires explicit Save again.

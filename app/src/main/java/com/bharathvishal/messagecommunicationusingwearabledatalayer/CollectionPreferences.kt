@@ -65,6 +65,14 @@ internal class CollectionPreferences(context: Context) {
                 .put("confirmedAt", now).toString()).commit()
     }
 
+    /** Invalidate only a previously confirmed revision that the watch no longer reports. */
+    fun invalidateLostConfiguration(watchId: String, version: String): Boolean = synchronized(configLock) {
+        if (confirmedAt(watchId, version) <= 0L) return@synchronized false
+        prefs.edit().remove("confirmed_config").apply {
+            ConfigSection.entries.forEach { remove(it.receiptKey) }
+        }.commit()
+    }
+
     fun clearConfirmation(section: ConfigSection): Boolean = synchronized(configLock) {
         prefs.edit().remove("confirmed_config").remove(section.receiptKey).commit()
     }

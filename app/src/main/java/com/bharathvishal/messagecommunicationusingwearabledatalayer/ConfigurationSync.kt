@@ -30,6 +30,13 @@ internal enum class ConfigSyncResult {
     INFLUX_AUTH, INFLUX_BUCKET, INFLUX_SERVER, INFLUX_NETWORK, INFLUX_TLS, INFLUX_CONFIG, INFLUX_ENDPOINT, INFLUX_DNS
 }
 
+internal enum class WatchRefreshResult { MATCHED, MISMATCH, UNCONFIRMED, UNAVAILABLE, BUSY, UPDATE_REQUIRED }
+
+internal fun watchRefreshResult(expectedVersion: String, expectedHash: String,
+                                actualVersion: String, actualHash: String, allConfirmed: Boolean): WatchRefreshResult =
+    if (!configMatches(expectedVersion, expectedHash, actualVersion, actualHash)) WatchRefreshResult.MISMATCH
+    else if (allConfirmed) WatchRefreshResult.MATCHED else WatchRefreshResult.UNCONFIRMED
+
 /** Synchronizes the phone configuration with the selected watch. */
 internal object ConfigurationSync {
     private val mutex = Mutex()
@@ -165,6 +172,35 @@ internal object ConfigurationSync {
                 last
             }
         }
+
+    /** Manual refresh reads the watch's stored revision; it never sends settings or creates receipts. */
+    suspend fun refreshWatchConfiguration(context: Context): WatchRefreshResult = withContext(Dispatchers.IO) {
+        if (!mutex.tryLock()) return@withContext WatchRefreshResult.BUSY
+        try {
+            val registry = WatchRegistry(context)
+            val prefs = CollectionPreferences(context)
+            val node = registry.target ?: return@withContext WatchRefreshResult.UNAVAILABLE
+            val watch = registry.list().firstOrNull { it.node == node } ?: return@withContext WatchRefreshResult.UNAVAILABLE
+            if (!prefs.serverConfigured) return@withContext WatchRefreshResult.UNCONFIRMED
+            val snapshot = runCatching { prefs.configuration() }.getOrNull()
+                ?: return@withContext WatchRefreshResult.UNCONFIRMED
+            val reply = exchange(context, node, watch.id, JSONObject().put("action", "status"), timeoutMs = 6000L)
+                ?: return@withContext WatchRefreshResult.UNAVAILABLE
+            if (registry.target != node || prefs.version() != snapshot.version ||
+                registry.list().none { it.node == node && it.id == watch.id }) return@withContext WatchRefreshResult.UNAVAILABLE
+            if (reply.optString("result") == "BUSY") return@withContext WatchRefreshResult.BUSY
+            if (reply.optString("result") != "OK") return@withContext WatchRefreshResult.UNAVAILABLE
+            if (reply.optInt("configProtocol", 1) < CONFIG_PROTOCOL_REVISION) return@withContext WatchRefreshResult.UPDATE_REQUIRED
+            val result = watchRefreshResult(snapshot.version, snapshot.hash, reply.optString("version"),
+                reply.optString("hash"), prefs.allConfirmed(watch.id, snapshot.version))
+            // A confirmed revision that no longer exists on an idle watch must be explicitly saved again.
+            // Do not alter confirmation state during a pinned recording or pending command.
+            if (result == WatchRefreshResult.MISMATCH && registry.pinned == null && registry.target == node) {
+                prefs.invalidateLostConfiguration(watch.id, snapshot.version)
+            }
+            result
+        } finally { mutex.unlock() }
+    }
 
     /** Local receipt only: opening settings must not confirm or send configuration. */
     suspend fun inspectLocal(context: Context, section: ConfigSection): PhoneConfigurationView = withContext(Dispatchers.IO) {

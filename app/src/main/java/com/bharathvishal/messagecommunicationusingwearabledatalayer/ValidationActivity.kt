@@ -975,9 +975,19 @@ class ValidationActivity : AppCompatActivity() {
             try {
                 communicator.checkWearableConnection()
                 if (wearableDeviceConnected) {
-                    // Connection callback requests battery and InfluxDB status.
-                    commandNotice("Connection checked. Information refreshed.",
-                        "Connexion vérifiée. Informations actualisées.")
+                    // Connection callback requests battery and InfluxDB write status.
+                    val result = ConfigurationSync.refreshWatchConfiguration(this@ValidationActivity)
+                    if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@launch
+                    when (result) {
+                        WatchRefreshResult.MATCHED -> commandNotice("Watch settings up to date.", "Paramètres de la montre à jour.")
+                        WatchRefreshResult.MISMATCH -> commandNotice("Watch settings differ. Confirm Save in Settings.",
+                            "Paramètres différents. Confirmez avec Save dans les paramètres.")
+                        WatchRefreshResult.UNCONFIRMED -> commandNotice("Settings not confirmed. Use Save in Settings.",
+                            "Paramètres non confirmés. Utilisez Save dans les paramètres.")
+                        WatchRefreshResult.BUSY -> commandNotice("Watch busy. Retry Refresh.", "Montre occupée. Réessayez Refresh.")
+                        WatchRefreshResult.UPDATE_REQUIRED -> commandNotice("Update both PEMESA apps.", "Mettez à jour les deux applications PEMESA.")
+                        WatchRefreshResult.UNAVAILABLE -> commandNotice("Watch settings unavailable.", "Paramètres de la montre indisponibles.")
+                    }
                 } else {
                     commandNotice("Watch unavailable. Check the connection.",
                         "Montre indisponible. Vérifiez la connexion.")
