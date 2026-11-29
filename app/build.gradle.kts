@@ -16,7 +16,7 @@ fun pemesaSetting(name: String): String =
         "PEMESA_INFLUX_ORG" -> "ISIS - Université Champollion"
         "PEMESA_INFLUX_TOKEN" -> "n43TH_16XPvYcoHhKqtt5-r-ZxsYwdCAE1dCnoRf3ssQimb6Pf7rFDotYiomKeHPOTolhMQ0hjhGCpCaB3wSJA=="
         else -> ""
-    })
+    }
 fun quotedBuildValue(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
     .replace("\r", "\\r").replace("\n", "\\n") + "\""
 
