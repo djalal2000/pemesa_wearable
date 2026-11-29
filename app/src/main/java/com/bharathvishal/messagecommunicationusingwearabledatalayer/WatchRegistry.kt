@@ -19,6 +19,8 @@ internal class WatchRegistry(context: Context) {
     companion object { private val lock = Any() }
     val selected: String? get() = prefs.getString("selected", null)
     val pinned: String? get() = prefs.getString("pinned", null)
+    val pinnedSession: String? get() = prefs.getString("pinned_session", null)
+    val stopRequested: Boolean get() = prefs.getBoolean("pinned_stop_requested", false)
     val target: String? get() = pinned ?: selected
     fun list(): List<RegisteredWatch> = synchronized(lock) {
         val array = runCatching { JSONArray(prefs.getString("watches", "[]")) }.getOrElse { JSONArray() }
@@ -65,12 +67,16 @@ internal class WatchRegistry(context: Context) {
         if (selected == node) editor.remove("selected")
         editor.commit()
     }
-    fun pin(node: String): Boolean = synchronized(lock) {
-        if (selected != node || (pinned != null && pinned != node)) return false
-        prefs.edit().putString("pinned", node).commit()
+    fun pin(node: String, session: String? = null): Boolean = synchronized(lock) {
+        if (selected != node || pinned != null || (session != null && !validConfigVersion(session))) return false
+        prefs.edit().putString("pinned", node).putString("pinned_session", session)
+            .remove("pinned_stop_requested").commit()
+    }
+    fun rememberStopRequest() = synchronized(lock) {
+        if (pinned != null) prefs.edit().putBoolean("pinned_stop_requested", true).apply()
     }
     fun release(node: String): Boolean = synchronized(lock) {
         if (pinned == null) return true
-        pinned == node && prefs.edit().remove("pinned").commit()
+        pinned == node && prefs.edit().remove("pinned").remove("pinned_session").remove("pinned_stop_requested").commit()
     }
 }

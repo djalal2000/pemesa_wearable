@@ -226,6 +226,51 @@ class WearableCommunicator(
         }
     }
 
+    private data class PendingRecovery(val node: String, val id: String,
+        val answer: CompletableDeferred<org.json.JSONObject?>)
+    @Volatile private var pendingRecovery: PendingRecovery? = null
+
+    /** The read-only query uses a fresh request ID and the pinned watch only. */
+    internal suspend fun readCollectionState(session: String): org.json.JSONObject? {
+        val registration = listenerRegistration ?: return null
+        val node = lastNodeId?.takeIf { it == registry.pinned } ?: return null
+        if (!validConfigVersion(session) || registry.pinnedSession != session || pendingRecovery != null) return null
+        val pending = PendingRecovery(node, java.util.UUID.randomUUID().toString(), CompletableDeferred())
+        pendingRecovery = pending
+        try {
+            val request = org.json.JSONObject().put("id", pending.id).put("session", session)
+            Wearable.getMessageClient(context).sendMessage(node, COLLECTION_STATE_PATH,
+                request.toString().toByteArray(StandardCharsets.UTF_8))
+                .addOnFailureListener { pending.answer.complete(null) }
+            val reply = withTimeoutOrNull(5000L) { pending.answer.await() }
+            return reply?.takeIf { listenerRegistration === registration && lastNodeId == node &&
+                registry.pinned == node && registry.pinnedSession == session }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { return null }
+        finally {
+            if (pendingRecovery === pending) pendingRecovery = null
+            pending.answer.cancel()
+        }
+    }
+
+    private fun receiveCollectionState(event: MessageEvent, message: String) {
+        val pending = pendingRecovery ?: return
+        if (listenerRegistration == null || pending.node != event.sourceNodeId ||
+            pending.node != lastNodeId || pending.node != registry.pinned) return
+        val response = runCatching { org.json.JSONObject(message) }.getOrNull() ?: return
+        if (response.optString("id") == pending.id) pending.answer.complete(response)
+    }
+
+    internal fun acceptRecoveredInflux(node: String, reply: org.json.JSONObject?) {
+        if (reply == null || node != registry.target || node != lastNodeId || listenerRegistration == null) return
+        val status = runCatching {
+            InfluxWriteStatus(reply.getString("activity"), reply.getString("wearable"),
+                reply.getLong("pending"), reply.getLong("failures"))
+        }.getOrNull() ?: return
+        if (validInfluxStatus(status) && influxOrder.accept(node, reply.optString("stream"),
+                reply.optLong("revision", -1L), true)) onInfluxStatus?.invoke(status)
+    }
+
     fun registerListeners() {
         listenerRegistration = Wearable.getMessageClient(context).addListener(this)
         Log.d("WearableListener", "📡 Listener enregistré pour les messages")
@@ -239,6 +284,7 @@ class WearableCommunicator(
         influxRequestId = null
         influxOrder.clear()
         pendingConnectionAck?.cancel()
+        pendingRecovery?.answer?.complete(null)
         Wearable.getMessageClient(context).removeListener(this)
         Log.d("WearableListener", "📴 Listener supprimé pour les messages")
     }
@@ -262,6 +308,7 @@ class WearableCommunicator(
             }
             influxStatusPath, influxEventPath -> receiveInfluxStatus(event, message)
             commandAckPath -> receiveCommandAck(event, message)
+            COLLECTION_STATE_PATH -> receiveCollectionState(event, message)
             else -> {
                 Log.w("WearableReceive", "⚠️ Message reçu avec un chemin inconnu : ${event.path}")
             }

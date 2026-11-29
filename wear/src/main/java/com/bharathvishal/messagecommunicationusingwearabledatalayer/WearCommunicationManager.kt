@@ -313,6 +313,7 @@ internal class WearCommunicationManager(
                     }
                 }
 
+                COLLECTION_STATE_PATH -> receiveCollectionState(messageEvent.sourceNodeId, messageStr)
                 "/pemesa/session-report-v1" -> receiveSessionReport(messageEvent.sourceNodeId, messageStr)
                 "/pemesa/diagnostics-v1" -> receiveDiagnostics(messageEvent.sourceNodeId, messageStr)
                 commandPath -> receiveConfirmedCommand(messageEvent.sourceNodeId, messageStr)
@@ -320,6 +321,47 @@ internal class WearCommunicationManager(
             }
         } catch (e: Exception) {
             Log.e(TAG, "💥 Erreur réception message", e)
+        }
+    }
+
+    /** Read-only collection recovery; only a matching, live session can be adopted by the phone. */
+    private fun receiveCollectionState(node: String, message: String) {
+        commandHandler.post {
+            if (shuttingDown || !authorized(node)) return@post
+            val request = runCatching { org.json.JSONObject(message) }.getOrNull() ?: return@post
+            val id = request.optString("id")
+            val requestedSession = request.optString("session")
+            if (!validConfigVersion(id) || !validConfigVersion(requestedSession)) return@post
+            val response = synchronized(recordingLock) {
+                val reply = org.json.JSONObject().put("id", id).put("watchId", watchId)
+                if (startJob?.isCompleted == false) return@synchronized reply.put("state", "BUSY")
+                if (reportSession != requestedSession || reportOwner != node || sessionId != requestedSession)
+                    return@synchronized reply.put("state", "UNKNOWN")
+                val stopped = acquisitionFullyStopped(stop, paused, sensorTimer != null,
+                    sensorListener != null, sensorThread != null, false, pendingSamples.size, pendingWearable.size)
+                val state = when {
+                    !stop && sensorTimer != null -> if (paused) "PAUSED" else "RUNNING"
+                    stopped && reportEnd > 0L -> "STOPPED"
+                    else -> return@synchronized reply.put("state", "UNKNOWN")
+                }
+                reply.put("state", state).put("session", requestedSession)
+                    .put("participant", sessionPersonId)
+                    .put("profession", sharedPref.getString("userProfession", "unknown"))
+                    .put("activity", currentActivityLabel)
+                    .put("fatigue", sharedPref.getString("Fatigue Level", "0")?.toIntOrNull() ?: -1)
+                    .put("fatigueEnabled", "fatigue" in enabledSensors)
+                    .put("elapsedMs", collectionClock.elapsed(android.os.SystemClock.elapsedRealtime()))
+                    .put("writes", combinedWriteStatus())
+                if (state == "STOPPED") {
+                    // Same live-stop verification as StopStatus; never send a Stop or reset acquisition.
+                    reportVerified = true
+                    persistSessionReport()?.let { reply.put("report", it) }
+                }
+                reply
+            }
+            Wearable.getMessageClient(context).sendMessage(node, COLLECTION_STATE_PATH,
+                response.toString().toByteArray(Charsets.UTF_8))
+                .addOnFailureListener { Log.w(TAG, "Collection state reply failed") }
         }
     }
 

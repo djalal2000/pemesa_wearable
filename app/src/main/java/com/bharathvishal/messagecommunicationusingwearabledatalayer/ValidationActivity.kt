@@ -25,6 +25,8 @@ class ValidationActivity : AppCompatActivity() {
     private lateinit var binding: ActivityValidationBinding
     private lateinit var communicator: WearableCommunicator
     private var connectionMonitorJob: kotlinx.coroutines.Job? = null
+    private var recoveryJob: kotlinx.coroutines.Job? = null
+    private var recoveryRequiresStop = false
     // PEMESA_WATCH_BATTERY_V1
     private val batteryUiHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val batteryExpiry = Runnable { showWatchBattery(null) }
@@ -187,7 +189,12 @@ class ValidationActivity : AppCompatActivity() {
                         watchLossAlerted = false
                         Toast.makeText(this@ValidationActivity, commandText("Watch connection restored.", "Connexion à la montre rétablie."), Toast.LENGTH_LONG).show()
                     }
-                    if (!wearableDeviceConnected && wasConnected && isRecording) {
+                    if (!wearableDeviceConnected) {
+                        recoveryJob?.cancel()
+                        recoveryJob = null
+                        recoveryRequiresStop = false
+                    }
+                    if (!wearableDeviceConnected && wasConnected && (isRecording || WatchRegistry(this@ValidationActivity).pinned != null)) {
                         watchLossAlerted = true
                         optionalHapticAlert()
                         Toast.makeText(
@@ -197,6 +204,7 @@ class ValidationActivity : AppCompatActivity() {
                         ).show()
                         markCommandUncertain()
                     }
+                    if (wearableDeviceConnected) recoverCollectionIfNeeded()
                 }
             }
         )
@@ -242,7 +250,10 @@ class ValidationActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         communicator.registerListeners()
-        if (isRecording && !isPaused && !commandUncertain) startTimer()
+        recoveryRequiresStop = false
+        // A background interval may have hidden a connection loss or a completed command.
+        if (WatchRegistry(this).pinned != null && !commandPending) markCommandUncertain()
+        else if (isRecording && !isPaused && !commandUncertain) startTimer()
         connectionMonitorJob?.cancel()
         connectionMonitorJob = lifecycleScope.launch {
             while (isActive) {
@@ -261,6 +272,9 @@ class ValidationActivity : AppCompatActivity() {
     override fun onPause() {
         connectionMonitorJob?.cancel()
         connectionMonitorJob = null
+        recoveryJob?.cancel()
+        recoveryJob = null
+        wearableDeviceConnected = false
         communicator.unregisterListeners()
         showWatchBattery(null)
         showInfluxStatus(null)
@@ -330,6 +344,80 @@ class ValidationActivity : AppCompatActivity() {
         binding.TirednessSeekBar.isEnabled = false
     }
 
+    private fun recoverCollectionIfNeeded() {
+        if (!commandUncertain || !wearableDeviceConnected || commandGate.busy ||
+            recoveryRequiresStop || recoveryJob?.isActive == true ||
+            !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        val registry = WatchRegistry(this)
+        val node = registry.pinned ?: return
+        val session = registry.pinnedSession ?: return // Legacy pins cannot establish exact session identity.
+        val watchId = registry.list().firstOrNull { it.node == node }?.id ?: return
+        recoveryJob = lifecycleScope.launch {
+            val reply = communicator.readCollectionState(session) ?: return@launch
+            fun stillCurrent(): Boolean = wearableDeviceConnected && commandUncertain && !commandGate.busy &&
+                registry.pinned == node && registry.pinnedSession == session &&
+                communicator.lastNodeId == node && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            if (!stillCurrent()) return@launch
+            if (reply.optString("state") == "BUSY") return@launch
+            val snapshot = runCatching {
+                RecoverySnapshot(reply.getString("session"), reply.getString("watchId"),
+                    reply.getString("participant"), reply.getString("profession"),
+                    RecoveryState.valueOf(reply.getString("state")), reply.getLong("elapsedMs"),
+                    reply.getString("activity"), reply.getInt("fatigue"), reply.getBoolean("fatigueEnabled"))
+            }.getOrNull()
+            if (snapshot == null || !validRecoverySnapshot(snapshot, session, watchId,
+                    selectedId.trim(), selectedprofession.trim())) {
+                recoveryRequiresStop = true
+                commandNotice("Session not verified. Confirm Stop.", "Session non vérifiée. Confirmez Stop.")
+                return@launch
+            }
+            communicator.acceptRecoveredInflux(node, reply.optJSONObject("writes"))
+            if (snapshot.state == RecoveryState.STOPPED) {
+                val report = reply.optJSONObject("report")
+                val saved = report != null && report.optString("session") == session &&
+                    report.optString("watchId") == watchId && withContext(Dispatchers.IO) {
+                        SessionHistory(this@ValidationActivity).save(node, report)
+                    }
+                if (!stillCurrent()) return@launch
+                if (!saved || !registry.release(node)) {
+                    recoveryRequiresStop = true
+                    commandNotice("Stop verified; report unavailable. Retry Stop.", "Arrêt vérifié ; bilan indisponible. Réessayez Stop.")
+                    return@launch
+                }
+                commandUncertain = false
+                binding.TirednessSeekBar.isEnabled = true
+                binding.timerTextView.text = formatElapsed(snapshot.elapsedMs)
+                applyStoppedState(verifiedOnWatch = true)
+                return@launch
+            }
+            // A previously requested Stop must not silently become a resumed collection.
+            if (!canResumeAnnotations(snapshot.state, registry.stopRequested)) {
+                recoveryRequiresStop = true
+                commandNotice("Collection still active. Retry Stop.", "Collecte toujours active. Réessayez Stop.")
+                return@launch
+            }
+            isRecording = true
+            isPaused = snapshot.state == RecoveryState.PAUSED
+            selectedActivity = snapshot.activity
+            hasSelectedActivity = true
+            confirmedFatigue = snapshot.fatigue
+            binding.TirednessSeekBar.progress = snapshot.fatigue
+            binding.TirednessSeekBar.isEnabled = snapshot.fatigueEnabled
+            binding.pauseRecordingButton.isEnabled = true
+            binding.pauseRecordingButton.text = localized(if (isPaused) "▶ Resume" else "⏸ Pause")
+            setActivityButtonsEnabled(!isPaused)
+            updateUnlabeledButton()
+            updateActivityButtonColor()
+            updateActivityStatusText()
+            startTime = android.os.SystemClock.elapsedRealtime() - snapshot.elapsedMs
+            binding.timerTextView.text = formatElapsed(snapshot.elapsedMs)
+            commandUncertain = false
+            refreshRecordingButtons()
+            if (isPaused) stopTimer() else startTimer()
+            commandNotice("Collection synchronized.", "Collecte resynchronisée.")
+        }
+    }
+
     /** Apply the mobile state transition only after the watch confirms execution. */
     private fun confirmedCommand(message: String, onFailure: () -> Unit = {}, onConfirmed: () -> Unit) {
         when (commandGate.request(message)) {
@@ -352,6 +440,12 @@ class ValidationActivity : AppCompatActivity() {
             }
             RecordingCommandGate.Decision.SEND -> Unit
         }
+        if (message == RecordingCommandGate.STOP) {
+            // Stop wins over an in-flight recovery snapshot.
+            recoveryJob?.cancel()
+            recoveryJob = null
+            WatchRegistry(this).rememberStopRequest()
+        }
         if (commandUncertain && message != "Action: Stop") {
             commandNotice("Watch state unknown. Confirm Stop first.", "État de la montre inconnu. Confirmez d’abord Stop.")
             onFailure()
@@ -363,6 +457,7 @@ class ValidationActivity : AppCompatActivity() {
             onFailure()
             return
         }
+        val requestedSession = if (message.contains("Action: Start")) java.util.UUID.randomUUID().toString() else null
         if (message.contains("Action: Start")) {
             if (!validSensorSelection(CollectionPreferences(this).sensors)) {
                 commandNotice("Select a sensor in Settings.",
@@ -371,7 +466,7 @@ class ValidationActivity : AppCompatActivity() {
                 return
             }
             val node = communicator.lastNodeId
-            if (node == null || !WatchRegistry(this).pin(node)) {
+            if (node == null || !WatchRegistry(this).pin(node, requestedSession)) {
                 commandNotice("Select a watch in Settings.", "Sélectionnez une montre.")
                 onFailure(); return
             }
@@ -399,7 +494,7 @@ class ValidationActivity : AppCompatActivity() {
                             onFailure()
                             return@launch
                         }
-                        snapshot.startEnvelope(java.util.UUID.randomUUID().toString())
+                        snapshot.startEnvelope(requireNotNull(requestedSession))
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (error: Exception) {
                         HealthJournal.add(HealthCode.CONFIG_INVALID)
@@ -492,7 +587,7 @@ class ValidationActivity : AppCompatActivity() {
                 // Reserve the next command slot on the main thread.
                 if (stopNext && lifecycle.currentState != androidx.lifecycle.Lifecycle.State.DESTROYED) {
                     next?.invoke()
-                }
+                } else recoverCollectionIfNeeded()
             }
         }
     }
@@ -723,18 +818,17 @@ class ValidationActivity : AppCompatActivity() {
         binding.ActivityButton6.isEnabled = enabled
     }
 
+    private fun formatElapsed(elapsedTime: Long): String = String.format(java.util.Locale.ROOT,
+        "%02d:%02d:%02d:%03d", elapsedTime / 3600000, elapsedTime / 60000 % 60,
+        elapsedTime / 1000 % 60, elapsedTime % 1000)
+
     private fun startTimer() {
         stopTimer()
         updateTimerRunnable = object : Runnable {
             override fun run() {
                 if (isRecording && !isPaused && !commandUncertain) {
                     val elapsedTime = android.os.SystemClock.elapsedRealtime() - startTime
-                    val seconds = (elapsedTime / 1000) % 60
-                    val minutes = (elapsedTime / 60000) % 60
-                    val hours = (elapsedTime / 3600000)
-                    val milliseconds = elapsedTime % 1000
-
-                    binding.timerTextView.text = String.format("%02d:%02d:%02d:%03d", hours, minutes, seconds, milliseconds)
+                    binding.timerTextView.text = formatElapsed(elapsedTime)
                     handler.postDelayed(this, 33)
                 }
             }
