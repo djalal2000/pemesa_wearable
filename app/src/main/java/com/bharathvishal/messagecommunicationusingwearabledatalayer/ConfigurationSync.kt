@@ -55,7 +55,8 @@ internal object ConfigurationSync {
     }
 
     /** Only explicit Save buttons call this function. Start never transfers configuration. */
-    suspend fun saveAndConfirm(context: Context, section: ConfigSection): ConfigSyncResult =
+    suspend fun saveAndConfirm(context: Context, section: ConfigSection,
+                               onFieldIssues: (Map<String, InfluxFieldIssue>) -> Unit = {}): ConfigSyncResult =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val registry = WatchRegistry(context)
@@ -95,7 +96,11 @@ internal object ConfigurationSync {
                         if (!configMatches(snapshot.version, snapshot.hash, checked.optString("version"), checked.optString("hash")))
                             return ConfigSyncResult.ACK_MISMATCH
                         val probe = checked.optJSONObject("probe") ?: return ConfigSyncResult.ACK_MISMATCH
-                        when (influxProbeStatus(probe.optInt("activity"), probe.optInt("wearable"), probe.optString("error"))) {
+                        val activityCode = probe.optInt("activity")
+                        val wearableCode = probe.optInt("wearable")
+                        val probeError = probe.optString("error")
+                        onFieldIssues(influxFieldIssues(activityCode, wearableCode, probeError))
+                        when (influxProbeStatus(activityCode, wearableCode, probeError)) {
                             "OK" -> Unit
                             "AUTH" -> return ConfigSyncResult.INFLUX_AUTH
                             "BUCKET" -> return ConfigSyncResult.INFLUX_BUCKET

@@ -23,10 +23,12 @@ import kotlinx.coroutines.withContext
 
 @Composable
 private fun ConfigField(value: String, change: (String) -> Unit, label: String, enabled: Boolean,
-                        suggestions: List<String>, historyLabel: String) {
+                        suggestions: List<String>, historyLabel: String, error: String? = null) {
     var expanded by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
         OutlinedTextField(value, change, label = { Text(label) }, singleLine = true, enabled = enabled,
+            isError = error != null,
+            supportingText = if (error != null) { { Text(error) } } else null,
             modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
             trailingIcon = if (suggestions.isEmpty()) null else {
                 { IconButton(enabled = enabled, onClick = { expanded = true }) {
@@ -65,12 +67,27 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     var busy by remember { mutableStateOf(true) }
     var current by remember { mutableStateOf<PhoneConfigurationView?>(null) }
     var notice by remember { mutableStateOf("") }
+    var remoteIssues by remember { mutableStateOf<Map<String, InfluxFieldIssue>>(emptyMap()) }
     val scope = rememberCoroutineScope()
     val target = ServerTarget(url.trim(), org.trim(), activity.trim(), wearable.trim())
     val canKeepToken = savedToken && target == savedTarget
-    val validDraft = validServerUrl(target.url) && target.org.isNotBlank() &&
-        target.activity.isNotBlank() && target.wearable.isNotBlank() &&
-        target.activity != target.wearable && (canKeepToken || token.isNotBlank())
+    val draftIssues = influxDraftIssues(target.url, target.org, target.activity, target.wearable, canKeepToken || token.isNotBlank())
+    val validDraft = draftIssues.isEmpty()
+    fun fieldError(key: String): String? = when (draftIssues[key] ?: remoteIssues[key]) {
+        InfluxFieldIssue.REQUIRED -> t("Required", "Champ obligatoire")
+        InfluxFieldIssue.INVALID_URL -> t("Invalid HTTPS URL", "URL HTTPS incorrecte")
+        InfluxFieldIssue.SAME_BUCKET -> t("Use different buckets", "Les buckets doivent être différents")
+        InfluxFieldIssue.UNREACHABLE -> t("Server unreachable from watch", "Serveur inaccessible depuis la montre")
+        InfluxFieldIssue.TLS -> t("HTTPS certificate error", "Certificat HTTPS invalide")
+        InfluxFieldIssue.ENDPOINT -> t("Check InfluxDB URL", "Vérifiez l’URL InfluxDB")
+        InfluxFieldIssue.SERVER -> t("Server unavailable", "Serveur indisponible")
+        InfluxFieldIssue.CHECK_ORG -> t("Check organization", "Vérifiez l’organisation")
+        InfluxFieldIssue.CHECK_TOKEN -> t("Check API token and permissions", "Vérifiez le jeton et les droits")
+        InfluxFieldIssue.CHECK_BUCKET -> t("Check bucket name", "Vérifiez le nom du bucket")
+        InfluxFieldIssue.BUCKET_DENIED -> t("Write access denied", "Écriture refusée")
+        null -> null
+    }
+    fun clearFieldIssues() { remoteIssues = emptyMap(); notice = "" }
     val confirmed = !busy && !editing && custom && current?.result == "CONFIRMED"
     fun reloadDraft() {
         custom = prefs.custom
@@ -83,6 +100,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
         tokenVisible = false
     }
     fun destinationChanged() {
+        clearFieldIssues()
         tokenVisible = false
         val destination = ServerTarget(url.trim(), org.trim(), activity.trim(), wearable.trim())
         token = if (savedToken && destination == savedTarget) "" else defaultToken(url, org)
@@ -128,11 +146,12 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     val historyLabel = t("Previous values", "Valeurs précédentes")
     Text("InfluxDB", style = MaterialTheme.typography.titleMedium)
     if (editing) {
-        ConfigField(url, { url = it; destinationChanged() }, t("Server HTTPS URL", "URL HTTPS du serveur"), !busy, history.fields["url"].orEmpty(), historyLabel)
-        ConfigField(org, { org = it; destinationChanged() }, t("Organization", "Organisation"), !busy, history.fields["org"].orEmpty(), historyLabel)
-        ConfigField(activity, { activity = it; destinationChanged() }, t("Activity bucket", "Bucket activité"), !busy, history.fields["activity"].orEmpty(), historyLabel)
-        ConfigField(wearable, { wearable = it; destinationChanged() }, t("Wearable bucket", "Bucket montre"), !busy, history.fields["wearable"].orEmpty(), historyLabel)
-        OutlinedTextField(token, { token = it }, label = { Text("API Token") }, singleLine = true,
+        ConfigField(url, { url = it; destinationChanged() }, t("Server HTTPS URL", "URL HTTPS du serveur"), !busy, history.fields["url"].orEmpty(), historyLabel, fieldError("url"))
+        ConfigField(org, { org = it; destinationChanged() }, t("Organization", "Organisation"), !busy, history.fields["org"].orEmpty(), historyLabel, fieldError("org"))
+        ConfigField(activity, { activity = it; destinationChanged() }, t("Activity bucket", "Bucket activité"), !busy, history.fields["activity"].orEmpty(), historyLabel, fieldError("activity"))
+        ConfigField(wearable, { wearable = it; destinationChanged() }, t("Wearable bucket", "Bucket montre"), !busy, history.fields["wearable"].orEmpty(), historyLabel, fieldError("wearable"))
+        OutlinedTextField(token, { token = it; clearFieldIssues() }, label = { Text("API Token") }, singleLine = true,
+            isError = fieldError("token") != null,
             visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
             enabled = !busy,
             trailingIcon = {
@@ -141,7 +160,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
                         contentDescription = if (tokenVisible) t("Hide token", "Masquer le jeton") else t("Show token", "Afficher le jeton"))
                 }
             },
-            supportingText = { Text(if (canKeepToken) t("Leave blank to keep saved token", "Laisser vide pour conserver le jeton")
+            supportingText = { Text(fieldError("token") ?: if (canKeepToken) t("Leave blank to keep saved token", "Laisser vide pour conserver le jeton")
                 else if (token.isNotBlank() && token == defaultToken(url, org)) t("Default write token (masked)", "Jeton d’écriture par défaut (masqué)")
                 else t("Write token required for this destination", "Jeton d’écriture requis pour cette destination")) },
             modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
@@ -162,7 +181,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
             val draftToken = token.trim()
             busy = true
             current = null
-            notice = ""
+            clearFieldIssues()
             scope.launch {
                 try {
                     val ok = !saveDraft || withContext(Dispatchers.IO) {
@@ -175,10 +194,19 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
                         reloadDraft()
                         editing = false
                         history = withContext(Dispatchers.IO) { prefs.serverHistory() }
-                        val result = ConfigurationSync.saveAndConfirm(context, ConfigSection.SERVER)
-                        notice = if (result == ConfigSyncResult.CONFIRMED) t("Watch and InfluxDB confirmed.", "Montre et InfluxDB confirmés.")
-                            else ConfigurationSync.message(result, language == AppLanguage.FRENCH)
+                        var issues = emptyMap<String, InfluxFieldIssue>()
+                        val result = ConfigurationSync.saveAndConfirm(context, ConfigSection.SERVER) { issues = it }
                         refreshConfirmation()
+                        remoteIssues = issues
+                        if (issues.isNotEmpty()) {
+                            // Keep the editable form open, and show only field-level hints.
+                            editing = true
+                            if (saveDraft) token = draftToken
+                            notice = ""
+                        } else {
+                            notice = if (result == ConfigSyncResult.CONFIRMED) t("Watch and InfluxDB confirmed.", "Montre et InfluxDB confirmés.")
+                                else ConfigurationSync.message(result, language == AppLanguage.FRENCH)
+                        }
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { notice = t("Operation failed. Retry.", "Échec de l’opération. Réessayez.") }
@@ -193,11 +221,11 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
     if (!editing) {
         OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
-            reloadDraft(); editing = true; notice = ""
+            reloadDraft(); editing = true; clearFieldIssues()
         }) { Text(t("Edit configuration", "Modifier la configuration")) }
     } else if (custom) {
         OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
-            reloadDraft(); editing = false; notice = ""
+            reloadDraft(); editing = false; clearFieldIssues()
         }) { Text(t("Cancel changes", "Annuler les modifications")) }
     }
     if (notice.isNotBlank()) Text(notice)
@@ -217,7 +245,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
         title = { Text(t("Clear server configuration?", "Effacer la configuration du serveur ?")) },
         text = { Text(t("The saved server and token will be removed.", "Le serveur et le jeton enregistrés seront supprimés.")) },
         confirmButton = { TextButton(onClick = {
-            confirmReset = false; busy = true; current = null
+            confirmReset = false; busy = true; current = null; clearFieldIssues()
             scope.launch {
                 try {
                     val ok = withContext(Dispatchers.IO) { prefs.resetServer() }
