@@ -3,7 +3,7 @@
     <string name="app_name">PEMESA</string>
     <string name="mobile_device_is_connected">Waiting for mobile connection</string>
     <string name="quit_pemesa">Quit</string>
-    <string name="quit_active">Stop the collection from the phone first.</string>
+    <string name="quit_active">Collection active</string>
     <string name="quit_pending">Sending remaining data. Please do not quit.</string>
     <string name="quit_control">A command is still in progress.</string>
     <string name="quit_verify">Confirm Stop from the phone first.</string>
@@ -15,4 +15,7 @@
     <string name="collection_unavailable">Status unavailable</string>
     <string name="phone_connected">Phone connected</string>
     <string name="phone_disconnected">Phone disconnected</string>
+    <string name="watch_steps_value">%1$s steps</string>
+    <string name="watch_fatigue_value">Fatigue: %1$s/5</string>
+    <string name="watch_permissions_required">Sensor permission required</string>
 </resources>

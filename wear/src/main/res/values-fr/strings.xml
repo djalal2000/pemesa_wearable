@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="quit_pemesa">Quitter</string>
-    <string name="quit_active">Arrêtez la collecte depuis le téléphone.</string>
+    <string name="quit_active">Collecte en cours</string>
     <string name="quit_pending">Transmission des données restantes.</string>
     <string name="quit_control">Une commande est en cours.</string>
     <string name="quit_verify">Confirmez Stop depuis le téléphone.</string>
@@ -13,4 +13,7 @@
     <string name="collection_unavailable">État indisponible</string>
     <string name="phone_connected">Téléphone connecté</string>
     <string name="phone_disconnected">Téléphone déconnecté</string>
+    <string name="watch_steps_value">%1$s pas</string>
+    <string name="watch_fatigue_value">Fatigue : %1$s/5</string>
+    <string name="watch_permissions_required">Autorisation requise</string>
 </resources>

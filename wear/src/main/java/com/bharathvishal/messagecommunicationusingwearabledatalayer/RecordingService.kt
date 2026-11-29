@@ -56,8 +56,8 @@ class RecordingService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var manager: WearCommunicationManager
     private var foreground = false
-    private var observer: ((String) -> Unit)? = null
-    private var display = "Waiting for mobile connection"
+    private var observer: ((WatchDisplay) -> Unit)? = null
+    private var display = WatchDisplay("")
     private var lastNotification = ""
     private var wakeLock: PowerManager.WakeLock? = null
     private val monitor = object : Runnable {
@@ -78,6 +78,7 @@ class RecordingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        display = WatchDisplay(getString(R.string.mobile_device_is_connected))
         if (Build.VERSION.SDK_INT >= 26) {
             val channel = NotificationChannel(CHANNEL, "PEMESA collection", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -102,7 +103,7 @@ class RecordingService : Service() {
             } catch (error: Exception) {
                 Log.e("RecordingService", "Foreground service unavailable", error)
                 foreground = false
-                display = "PEMESA service unavailable. Check permissions and reopen the app."
+                display = WatchDisplay(getString(R.string.collection_unavailable))
                 observer?.invoke(display)
                 stopSelf()
             }
@@ -117,7 +118,7 @@ class RecordingService : Service() {
         return true
     }
 
-    internal fun attachDisplay(listener: (String) -> Unit) {
+    internal fun attachDisplay(listener: (WatchDisplay) -> Unit) {
         observer = listener
         if (foreground) manager.setDisplayObserved(true) else listener(display)
     }

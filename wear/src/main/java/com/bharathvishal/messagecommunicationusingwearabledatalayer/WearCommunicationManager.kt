@@ -16,9 +16,9 @@ import java.util.*
 import kotlin.concurrent.fixedRateTimer
 import kotlinx.coroutines.*
 
-class WearCommunicationManager(
+internal class WearCommunicationManager(
     private val context: Context,
-    private val onDisplayChanged: (String) -> Unit
+    private val onDisplayChanged: (WatchDisplay) -> Unit
 ) : MessageClient.OnMessageReceivedListener {
 
     companion object {
@@ -707,19 +707,15 @@ class WearCommunicationManager(
         val heartRate = readings.first
         val steps = readings.second
 
-        val displayText = buildString {
-            appendLine(context.getString(if (mobileDeviceConnected) R.string.phone_connected else R.string.phone_disconnected))
-            if (collectionStatus() == CollectionDisplayState.READY || collectionStatus() == CollectionDisplayState.STARTING) return@buildString
-            appendLine("ID: $personID")
-            appendLine("Profession: $userProfession")
-            appendLine("Activity: $userActivity")
-            appendLine("\uD83E\uDD71 Fatigue Level: $fatigueLevel")
-            appendLine("❤️ BPM: $heartRate")
-            appendLine("👣 Steps: $steps")
-            appendLine("💡 Light: ${readings.third}")
-        }
-
-        onDisplayChanged(displayText)
+        val connected = mobileDeviceConnected
+        val connection = context.getString(if (connected) R.string.phone_connected else R.string.phone_disconnected)
+        val state = collectionStatus()
+        onDisplayChanged(if (state == CollectionDisplayState.READY || state == CollectionDisplayState.STARTING) {
+            WatchDisplay(connection, connected)
+        } else {
+            WatchDisplay(connection, connected, personID, userProfession, userActivity,
+                heartRate, steps.toString(), readings.third.toString(), fatigueLevel)
+        })
     }
 
     private fun setupSensors(generation: Long) {

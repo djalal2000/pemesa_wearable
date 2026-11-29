@@ -4,6 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class CollectionClockTest {
+    @Test fun ringCompletesOneTurnPerHour() {
+        assertEquals(0f, hourlyClockSweep(0), 0.001f)
+        assertEquals(90f, hourlyClockSweep(900), 0.001f)
+        assertEquals(180f, hourlyClockSweep(1800), 0.001f)
+        assertEquals(270f, hourlyClockSweep(2700), 0.001f)
+        assertEquals(360f, hourlyClockSweep(3600), 0.001f)
+        assertEquals(0.1f, hourlyClockSweep(3601), 0.001f)
+        assertEquals(60f, hourlyClockSweep(4200), 0.001f)
+        assertEquals(360f, hourlyClockSweep(7200), 0.001f)
+    }
+
     @Test fun excludesPausesAndResumesWithoutReset() {
         val clock = CollectionClock()
         clock.start(1000)

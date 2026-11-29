@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.widget.TextView
+import java.util.Locale
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -25,6 +28,7 @@ class MainActivity : AppCompatActivity() {
     private var visible = false
     private var displayActive = false
     private var quitting = false
+    private var lastClock: CollectionClockSnapshot? = null
     private val quitRefresh = object : Runnable {
         override fun run() {
             if (!displayActive || quitting) return
@@ -45,21 +49,63 @@ class MainActivity : AppCompatActivity() {
         val owner = service
         val reason = owner?.quitBlockReason()
         binding.quitPemesaButton.isEnabled = owner != null && reason == null && !quitting
-        binding.quitStatus.text = if (reason != null) getString(quitReason(reason)) else ""
-        binding.quitStatus.visibility = if (reason != null) View.VISIBLE else View.GONE
+        // Keep Quit protection, but omit the active-collection instruction.
+        val notice = reason?.takeUnless { it == QuitBlock.ACTIVE }?.let { getString(quitReason(it)) }.orEmpty()
+        setTextIfChanged(binding.quitStatus, notice)
+        val visibility = if (notice.isBlank()) View.INVISIBLE else View.VISIBLE
+        if (binding.quitStatus.visibility != visibility) binding.quitStatus.visibility = visibility
+    }
+
+    private fun setTextIfChanged(view: TextView, text: String) {
+        if (view.text.toString() != text) view.text = text
     }
 
     private fun refreshCollectionStatus() {
-        binding.collectionClock.render(service?.collectionClockSnapshot())
+        val snapshot = service?.collectionClockSnapshot()
+        binding.collectionClock.render(snapshot)
+        if (lastClock == snapshot) return
+        lastClock = snapshot
+        val state = snapshot?.state
+        val seconds = snapshot?.seconds ?: 0L
+        setTextIfChanged(binding.collectionState, getString(when (state) {
+            CollectionDisplayState.READY -> R.string.collection_ready
+            CollectionDisplayState.STARTING -> R.string.collection_starting
+            CollectionDisplayState.RUNNING -> R.string.collection_running
+            CollectionDisplayState.PAUSED -> R.string.collection_paused
+            CollectionDisplayState.STOPPED -> R.string.collection_stopped
+            null -> R.string.collection_unavailable
+        }).uppercase(Locale.getDefault()))
+        binding.collectionState.setTextColor(collectionAccent(state))
+        setTextIfChanged(binding.collectionTime, String.format(Locale.ROOT, "%02d:%02d:%02d",
+            seconds / 3600, seconds / 60 % 60, seconds % 60))
+    }
+
+    private fun renderDetails(info: WatchDisplay) {
+        val connectionColor = when (info.connected) {
+            true -> Color.rgb(168, 230, 163)
+            false -> Color.rgb(255, 159, 166)
+            null -> Color.rgb(162, 191, 203)
+        }
+        binding.deviceconnectionStatusTv.setTextColor(connectionColor)
+        setTextIfChanged(binding.deviceconnectionStatusTv, if (info.connected == null) info.connection else "● ${info.connection}")
+        val details = info.participant != null
+        setTextIfChanged(binding.participantInfo, if (details) "ID: ${info.participant} · ${info.profession.orEmpty()}" else "")
+        setTextIfChanged(binding.activityInfo, info.activity.orEmpty())
+        setTextIfChanged(binding.heartInfo, info.bpm?.let { "♡ $it BPM" }.orEmpty())
+        setTextIfChanged(binding.stepsInfo, info.steps?.let { getString(R.string.watch_steps_value, it) }.orEmpty())
+        setTextIfChanged(binding.lightInfo, info.lux?.let { "$it lux" }.orEmpty())
+        setTextIfChanged(binding.fatigueInfo, info.fatigue?.let { getString(R.string.watch_fatigue_value, it) }.orEmpty())
+        for (view in listOf(binding.participantInfo, binding.activityInfo, binding.heartInfo, binding.stepsInfo, binding.lightInfo, binding.fatigueInfo)) {
+            val visibility = if (details) View.VISIBLE else View.INVISIBLE
+            if (view.visibility != visibility) view.visibility = visibility
+        }
     }
 
     private fun observeDisplay() {
         if (!displayActive) return
-        service?.attachDisplay { text ->
+        service?.attachDisplay { info ->
             if (displayActive) {
-                binding.deviceconnectionStatusTv.visibility = View.VISIBLE
-                if (binding.deviceconnectionStatusTv.text.toString() != text)
-                    binding.deviceconnectionStatusTv.text = text
+                renderDetails(info)
                 refreshCollectionStatus()
                 refreshQuitButton()
             }
@@ -82,7 +128,7 @@ class MainActivity : AppCompatActivity() {
             service = null
             refreshQuitButton()
             refreshCollectionStatus()
-            binding.deviceconnectionStatusTv.text = "PEMESA service disconnected"
+            renderDetails(WatchDisplay(getString(R.string.collection_unavailable)))
         }
     }
 
@@ -90,12 +136,22 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        // Long labels remain available even on small circular displays.
+        for (label in listOf(binding.participantInfo, binding.activityInfo)) {
+            label.setOnLongClickListener {
+                if (label.text.isNotBlank()) {
+                    androidx.appcompat.app.AlertDialog.Builder(this).setMessage(label.text)
+                        .setPositiveButton(android.R.string.ok, null).show()
+                    true
+                } else false
+            }
+        }
         // Respect the system screen timeout; acquisition belongs to the foreground service.
         binding.quitPemesaButton.setOnClickListener {
             val owner = service ?: return@setOnClickListener
             val reason = owner.quitIfIdle()
             if (reason != null) {
-                Toast.makeText(this, quitReason(reason), Toast.LENGTH_SHORT).show()
+                if (reason != QuitBlock.ACTIVE) Toast.makeText(this, quitReason(reason), Toast.LENGTH_SHORT).show()
                 refreshQuitButton()
             } else {
                 quitting = true
@@ -149,7 +205,7 @@ class MainActivity : AppCompatActivity() {
         if (bound || !visible) return
         if (Build.VERSION.SDK_INT >= 34 && !hasHeartPermission(this) &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
-            binding.deviceconnectionStatusTv.text = "Allow heart rate or physical activity permission in watch settings to enable PEMESA background collection."
+            renderDetails(WatchDisplay(getString(R.string.watch_permissions_required)))
             return
         }
         val intent = Intent(this, RecordingService::class.java)
@@ -157,7 +213,7 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.startForegroundService(this, intent)
             bound = bindService(intent, connection, Context.BIND_AUTO_CREATE)
         } catch (error: Exception) {
-            binding.deviceconnectionStatusTv.text = "Unable to start PEMESA service. Open the app and check permissions."
+            renderDetails(WatchDisplay(getString(R.string.collection_unavailable)))
             Toast.makeText(this, "PEMESA service unavailable", Toast.LENGTH_LONG).show()
         }
     }

@@ -23,3 +23,10 @@ internal class CollectionClock {
 }
 
 internal data class CollectionClockSnapshot(val state: CollectionDisplayState, val seconds: Long)
+
+/** A full turn is one active hour; exact hour boundaries show a complete ring. */
+internal fun hourlyClockSweep(seconds: Long): Float {
+    val elapsed = seconds.coerceAtLeast(0L)
+    val remainder = elapsed % 3600L
+    return if (elapsed > 0L && remainder == 0L) 360f else remainder / 10f
+}
