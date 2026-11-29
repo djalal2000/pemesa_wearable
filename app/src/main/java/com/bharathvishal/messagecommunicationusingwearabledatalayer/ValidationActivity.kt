@@ -253,6 +253,7 @@ class ValidationActivity : AppCompatActivity() {
         setupActivityButtons()
         setupBottomNavigation()
         applyUiDesign()
+        alignActivityButtons()
         if (WatchRegistry(this).pinned != null) markCommandUncertain()
         else refreshRecordingButtons()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -789,6 +790,36 @@ class ValidationActivity : AppCompatActivity() {
         binding.ActivityButton1, binding.ActivityButton2, binding.ActivityButton3,
         binding.ActivityButton4, binding.ActivityButton5, binding.ActivityButton6
     )
+
+    /** Match all six activity buttons to the tallest natural label, including translated/custom text.
+     * Recalculate only on a width change; no timer or acquisition work.
+     */
+    private fun alignActivityButtons() {
+        val container = binding.recordingButtonsContainer
+        val buttons = activityButtons()
+        var measuredWidth = -1
+        container.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val width = right - left
+            if (width <= 0 || width == measuredWidth || buttons.any { it.width <= 0 })
+                return@addOnLayoutChangeListener
+            measuredWidth = width
+            container.post {
+                if (isDestroyed || container.width != measuredWidth) return@post
+                val naturalHeight = buttons.maxOf { button ->
+                    button.measure(
+                        android.view.View.MeasureSpec.makeMeasureSpec(button.width, android.view.View.MeasureSpec.EXACTLY),
+                        android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
+                    )
+                    button.measuredHeight
+                }
+                buttons.forEach { button ->
+                    if (button.layoutParams.height != naturalHeight) {
+                        button.layoutParams = button.layoutParams.apply { height = naturalHeight }
+                    }
+                }
+            }
+        }
+    }
 
     private fun labelKey(index: Int) = ActivityLabels.key(selectedprofession, index)
 
