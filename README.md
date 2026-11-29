@@ -95,7 +95,7 @@ Open PEMESA on both devices, grant the required sensor permissions on the watch,
 - Collects selected sensor signals and annotates inertial samples at acquisition time.
 - Buffers pending measurements in RAM and retries transient transmission failures.
 - Monitors device thermal status.
-- A foreground service continues acquisition and receives commands with the watch screen off, including while idle. The circular collection clock shows active elapsed time (excluding pauses) in hours, minutes and seconds. It updates at most once per changed second or state, respects the system screen timeout, and stops graphical updates when the Activity is not resumed. There is no automatic idle shutdown. Use Quit PEMESA to close the service when no collection, pending transmission or unverified Stop prevents it. The operating system may still terminate the service.
+- A foreground service continues acquisition and receives commands with the watch screen off, including while idle. The circular collection clock surrounds the watch screen, completes one revolution per active hour and shows elapsed time (excluding pauses) in hours, minutes and seconds. It updates at most once per changed second or state, respects the system screen timeout, and stops graphical updates when the Activity is not resumed. There is no automatic idle shutdown. Use Quit PEMESA to close the service when no collection, pending transmission or unverified Stop prevents it. The operating system may still terminate the service.
 
 #### Motion Sensors
 

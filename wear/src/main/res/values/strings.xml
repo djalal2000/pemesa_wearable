@@ -3,7 +3,6 @@
     <string name="app_name">PEMESA</string>
     <string name="mobile_device_is_connected">Waiting for mobile connection</string>
     <string name="quit_pemesa">Quit</string>
-    <string name="quit_active">Collection active</string>
     <string name="quit_pending">Sending remaining data. Please do not quit.</string>
     <string name="quit_control">A command is still in progress.</string>
     <string name="quit_verify">Confirm Stop from the phone first.</string>

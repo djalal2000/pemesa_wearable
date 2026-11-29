@@ -4,7 +4,6 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Bundle
-import android.util.Log
 import android.widget.Toast
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -34,8 +33,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.lifecycleScope
-import com.google.android.gms.tasks.Tasks
-import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -207,33 +204,6 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-
-    private fun showConnectedSmartwatches() {
-        lifecycleScope.launch {
-            val nodeList = withContext(Dispatchers.IO) {
-                try {
-                    Tasks.await(Wearable.getNodeClient(this@MainActivity).connectedNodes)
-                } catch (e: Exception) {
-                    Log.e("Wearable", "Error retrieving connected watches", e)
-                    null
-                }
-            }
-
-            if (nodeList != null && nodeList.isNotEmpty()) {
-                val deviceNames = nodeList.joinToString("\n") { "• ${it.displayName} (${it.id})" }
-
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle(tr("Connected Watches"))
-                    .setIcon(R.drawable.ic_pemesa_round_watch)
-                    .setMessage(deviceNames)
-                    .setPositiveButton("OK", null)
-                    .create()
-                    .show()
-            } else {
-                Toast.makeText(this@MainActivity, tr("No connected watch"), Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

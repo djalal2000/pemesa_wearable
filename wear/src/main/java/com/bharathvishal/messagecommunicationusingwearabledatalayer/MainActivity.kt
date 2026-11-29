@@ -38,11 +38,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun quitReason(reason: QuitBlock): Int = when (reason) {
-        QuitBlock.ACTIVE -> R.string.quit_active
-        QuitBlock.PENDING -> R.string.quit_pending
-        QuitBlock.CONTROL -> R.string.quit_control
-        QuitBlock.VERIFY_STOP -> R.string.quit_verify
+    private fun quitNotice(reason: QuitBlock?): String = when (reason) {
+        QuitBlock.ACTIVE, null -> ""
+        QuitBlock.PENDING -> getString(R.string.quit_pending)
+        QuitBlock.CONTROL -> getString(R.string.quit_control)
+        QuitBlock.VERIFY_STOP -> getString(R.string.quit_verify)
     }
 
     private fun refreshQuitButton() {
@@ -50,7 +50,7 @@ class MainActivity : AppCompatActivity() {
         val reason = owner?.quitBlockReason()
         binding.quitPemesaButton.isEnabled = owner != null && reason == null && !quitting
         // Keep Quit protection, but omit the active-collection instruction.
-        val notice = reason?.takeUnless { it == QuitBlock.ACTIVE }?.let { getString(quitReason(it)) }.orEmpty()
+        val notice = quitNotice(reason)
         setTextIfChanged(binding.quitStatus, notice)
         val visibility = if (notice.isBlank()) View.INVISIBLE else View.VISIBLE
         if (binding.quitStatus.visibility != visibility) binding.quitStatus.visibility = visibility
@@ -151,7 +151,8 @@ class MainActivity : AppCompatActivity() {
             val owner = service ?: return@setOnClickListener
             val reason = owner.quitIfIdle()
             if (reason != null) {
-                if (reason != QuitBlock.ACTIVE) Toast.makeText(this, quitReason(reason), Toast.LENGTH_SHORT).show()
+                val notice = quitNotice(reason)
+                if (notice.isNotBlank()) Toast.makeText(this, notice, Toast.LENGTH_SHORT).show()
                 refreshQuitButton()
             } else {
                 quitting = true

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="quit_pemesa">Quitter</string>
-    <string name="quit_active">Collecte en cours</string>
     <string name="quit_pending">Transmission des données restantes.</string>
     <string name="quit_control">Une commande est en cours.</string>
     <string name="quit_verify">Confirmez Stop depuis le téléphone.</string>
