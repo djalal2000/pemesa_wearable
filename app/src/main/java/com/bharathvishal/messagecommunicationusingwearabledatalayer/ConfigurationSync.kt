@@ -26,13 +26,14 @@ internal class ConfigSnapshot(val version: String, val hash: String, val payload
 internal enum class ConfigSyncResult {
     CONFIRMED, OFFLINE, NO_SELECTED_WATCH, NO_SERVER, PHONE_CONFIG_ERROR, BUSY,
     TIMEOUT, WATCH_VERSION, INVALID_PAYLOAD, INVALID_DIGEST, STORAGE_ERROR,
-    CONFLICT, ACK_MISMATCH, PHONE_STORAGE_ERROR, CHANGED
+    CONFLICT, ACK_MISMATCH, PHONE_STORAGE_ERROR, CHANGED,
+    INFLUX_AUTH, INFLUX_BUCKET, INFLUX_SERVER, INFLUX_NETWORK, INFLUX_TLS, INFLUX_CONFIG
 }
 
 /** Synchronizes the phone configuration with the selected watch. */
 internal object ConfigurationSync {
     private val mutex = Mutex()
-    private suspend fun exchange(context: Context, node: String, watchId: String, body: JSONObject): JSONObject? {
+    private suspend fun exchange(context: Context, node: String, watchId: String, body: JSONObject, timeoutMs: Long = 12000L): JSONObject? {
         val id = UUID.randomUUID().toString()
         body.put("id", id)
         val result = CompletableDeferred<JSONObject>()
@@ -47,7 +48,7 @@ internal object ConfigurationSync {
         try {
             Tasks.await(client.addListener(listener), 5, TimeUnit.SECONDS)
             Tasks.await(client.sendMessage(node, CONFIG_PATH, body.toString().toByteArray(Charsets.UTF_8)), 5, TimeUnit.SECONDS)
-            return withTimeoutOrNull(12000L) { result.await() }
+            return withTimeoutOrNull(timeoutMs) { result.await() }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { return null }
         finally { result.cancel(); client.removeListener(listener) }
@@ -70,12 +71,40 @@ internal object ConfigurationSync {
                 val protocol = found.firstOrNull { it.node == node }?.info?.optInt("configProtocol", 1) ?: 1
                 val snapshot = try { prefs.configuration() } catch (_: Exception) { return@withLock ConfigSyncResult.PHONE_CONFIG_ERROR }
                 if (snapshot.payload.length > 16384) return@withLock ConfigSyncResult.INVALID_PAYLOAD
+                if (protocol < CONFIG_PROTOCOL_REVISION) return@withLock ConfigSyncResult.WATCH_VERSION
 
                 fun unchanged(): Boolean = registry.pinned == null && registry.target == node &&
                     registry.list().any { it.node == node && it.id == watch.id } &&
                     prefs.version() == snapshot.version
 
-                fun recordReceipt(): ConfigSyncResult {
+                suspend fun recordReceipt(): ConfigSyncResult {
+                    if (!unchanged()) return ConfigSyncResult.CHANGED
+                    if (section == ConfigSection.SERVER) {
+                        // A matching stored revision alone is never evidence of InfluxDB access.
+                        val checked = exchange(context, node, watch.id, JSONObject()
+                            .put("action", "validateServer").put("version", snapshot.version)
+                            .put("hash", snapshot.hash), timeoutMs = 25000L)
+                            ?: return ConfigSyncResult.TIMEOUT
+                        if (!unchanged()) return ConfigSyncResult.CHANGED
+                        when (checked.optString("result")) {
+                            "BUSY" -> return ConfigSyncResult.BUSY
+                            "CONFLICT" -> return ConfigSyncResult.CONFLICT
+                            "OK" -> Unit
+                            else -> return ConfigSyncResult.ACK_MISMATCH
+                        }
+                        if (!configMatches(snapshot.version, snapshot.hash, checked.optString("version"), checked.optString("hash")))
+                            return ConfigSyncResult.ACK_MISMATCH
+                        val probe = checked.optJSONObject("probe") ?: return ConfigSyncResult.ACK_MISMATCH
+                        when (influxProbeStatus(probe.optInt("activity"), probe.optInt("wearable"), probe.optString("error"))) {
+                            "OK" -> Unit
+                            "AUTH" -> return ConfigSyncResult.INFLUX_AUTH
+                            "BUCKET" -> return ConfigSyncResult.INFLUX_BUCKET
+                            "SERVER" -> return ConfigSyncResult.INFLUX_SERVER
+                            "TLS" -> return ConfigSyncResult.INFLUX_TLS
+                            "DNS", "NETWORK" -> return ConfigSyncResult.INFLUX_NETWORK
+                            else -> return ConfigSyncResult.INFLUX_CONFIG
+                        }
+                    }
                     if (!unchanged()) return ConfigSyncResult.CHANGED
                     return if (prefs.recordConfirmation(watch.id, snapshot.version, section)) ConfigSyncResult.CONFIRMED
                     else ConfigSyncResult.PHONE_STORAGE_ERROR
@@ -184,5 +213,11 @@ internal object ConfigurationSync {
         ConfigSyncResult.ACK_MISMATCH -> if (french) "Confirmation incohérente reçue de la montre. Réessayez Save." else "Mismatched confirmation received from the watch. Retry Save."
         ConfigSyncResult.PHONE_STORAGE_ERROR -> if (french) "Impossible d’enregistrer la confirmation sur le téléphone." else "Could not store confirmation on the phone."
         ConfigSyncResult.CHANGED -> if (french) "Configuration modifiée. Nouvelle synchronisation nécessaire." else "Configuration changed. Synchronization required."
+        ConfigSyncResult.INFLUX_AUTH -> if (french) "Jeton API invalide ou droits d’écriture insuffisants (401/403)." else "Invalid API token or insufficient write permissions (401/403)."
+        ConfigSyncResult.INFLUX_BUCKET -> if (french) "Organisation ou bucket introuvable (404)." else "Organization or bucket not found (404)."
+        ConfigSyncResult.INFLUX_SERVER -> if (french) "Serveur InfluxDB indisponible." else "InfluxDB server unavailable."
+        ConfigSyncResult.INFLUX_NETWORK -> if (french) "Connexion InfluxDB impossible depuis la montre." else "Watch cannot reach InfluxDB."
+        ConfigSyncResult.INFLUX_TLS -> if (french) "Erreur de certificat HTTPS." else "HTTPS certificate error."
+        ConfigSyncResult.INFLUX_CONFIG -> if (french) "Configuration InfluxDB refusée." else "InfluxDB configuration rejected."
     }
 }

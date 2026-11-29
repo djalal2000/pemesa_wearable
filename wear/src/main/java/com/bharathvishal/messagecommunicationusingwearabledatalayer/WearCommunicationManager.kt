@@ -329,22 +329,34 @@ class WearCommunicationManager(
             val request = runCatching { org.json.JSONObject(message) }.getOrNull() ?: return@post
             val id = request.optString("id")
             if (!validConfigVersion(id)) return@post
-            fun reply(result: String, value: StoredConfiguration? = null) {
+            fun reply(result: String, value: StoredConfiguration? = null, probe: org.json.JSONObject? = null) {
                 val response = org.json.JSONObject().put("id", id).put("watchId", watchId).put("result", result)
                     .put("version", value?.version ?: "").put("hash", value?.hash ?: "")
                     .put("configProtocol", CONFIG_PROTOCOL_REVISION)
+                if (probe != null) response.put("probe", probe)
                 Wearable.getMessageClient(context).sendMessage(node, CONFIG_PATH, response.toString().toByteArray(Charsets.UTF_8))
                     .addOnFailureListener { Log.w(TAG, "Configuration reply delivery failed") }
             }
             if (message.length > 32768) { reply("INVALID_PAYLOAD"); return@post }
             val action = request.optString("action")
-            if (action != "status" && action != "save") { reply("INVALID_PAYLOAD"); return@post }
+            if (action !in setOf("status", "save", "validateServer")) { reply("INVALID_PAYLOAD"); return@post }
             if (configJob?.isActive == true || startJob?.isActive == true ||
-                (action == "save" && sensorTimer != null)) { reply("BUSY"); return@post }
+                (action != "status" && sensorTimer != null) ||
+                (action == "validateServer" && (transmit.pendingCount() > 0L || diagnosticJob?.isActive == true))) { reply("BUSY"); return@post }
             configJob = controlScope.launch {
                 try {
                     val existing = withContext(Dispatchers.IO) { configurationStore.load(node) }
                     if (action == "status") { reply("OK", existing); return@launch }
+                    if (action == "validateServer") {
+                        if (existing == null || !configMatches(request.optString("version"), request.optString("hash"), existing.version, existing.hash)) {
+                            reply("CONFLICT"); return@launch
+                        }
+                        val probe = transmit.diagnose(existing.json().optJSONObject("server"))
+                        if (influxProbeStatus(probe.optInt("activity"), probe.optInt("wearable"), probe.optString("error")) != "OK")
+                            HealthJournal.add(HealthCode.PREFLIGHT_FAILED)
+                        reply("OK", existing, probe)
+                        return@launch
+                    }
                     val version = request.optString("version")
                     val hash = request.optString("hash")
                     val payload = request.optString("payload")

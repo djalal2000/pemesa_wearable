@@ -55,19 +55,13 @@ class TransmissionService(private val debugLogs: Boolean = false, private val on
             .create(InfluxService::class.java)
     }
 
-    /** No points are inserted by the empty-body write probe. */
+    /** Before Start, check both buckets again without inserting measurement points. */
     suspend fun prepare(server: JSONObject?): Boolean {
         if (pendingCount() != 0L) return false
         val target = destinationFrom(server) ?: return false
         return try {
-            val probe = service(target, probeClient)
-            for (bucket in listOf(target.activity, target.wearable)) {
-                val response = probe.sendLineProtocol(target.organization, bucket, "ms", "".toRequestBody("text/plain".toMediaType()))
-                val ok = response.isSuccessful
-                response.body()?.close()
-                response.errorBody()?.close()
-                if (!ok) return false
-            }
+            val probe = diagnose(server)
+            if (influxProbeStatus(probe.optInt("activity"), probe.optInt("wearable"), probe.optString("error")) != "OK") return false
             if (pendingCount() != 0L) return false
             connection = Connection(target, service(target, client))
             true

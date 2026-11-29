@@ -102,7 +102,7 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
         busy -> t("Checking / synchronizing…", "Vérification / synchronisation…")
         editing -> t("Configuration to save", "Configuration à enregistrer")
         !custom -> t("Server not configured", "Serveur non configuré")
-        confirmed -> t("Configuration confirmed by the watch", "Configuration confirmée par la montre")
+        confirmed -> t("Watch and InfluxDB confirmed", "Montre et InfluxDB confirmés")
         current?.result == "OFFLINE" -> t("Waiting for the watch", "En attente de la montre")
         current?.result == "NO_WATCH" -> t("No selected watch", "Aucune montre sélectionnée")
         current?.result == "BUSY" -> t("Watch busy — retry after recording", "Montre occupée — réessayez après la collecte")
@@ -176,7 +176,8 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
                         editing = false
                         history = withContext(Dispatchers.IO) { prefs.serverHistory() }
                         val result = ConfigurationSync.saveAndConfirm(context, ConfigSection.SERVER)
-                        notice = ConfigurationSync.message(result, language == AppLanguage.FRENCH)
+                        notice = if (result == ConfigSyncResult.CONFIRMED) t("Watch and InfluxDB confirmed.", "Montre et InfluxDB confirmés.")
+                            else ConfigurationSync.message(result, language == AppLanguage.FRENCH)
                         refreshConfirmation()
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
@@ -200,8 +201,8 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
         }) { Text(t("Cancel changes", "Annuler les modifications")) }
     }
     if (notice.isNotBlank()) Text(notice)
-    Text(t("Save confirms the settings on the selected watch. Start checks the saved revision without sending settings again.",
-        "Enregistrer confirme les réglages sur la montre sélectionnée. Start vérifie la version enregistrée sans renvoyer les réglages."),
+    Text(t("Save tests both InfluxDB buckets from the watch. Start checks them again.",
+        "Save teste les deux buckets InfluxDB depuis la montre. Start les revérifie."),
         style = MaterialTheme.typography.bodySmall)
     if (!editing) {
         TextButton(enabled = !busy, onClick = onDiagnostics) {
