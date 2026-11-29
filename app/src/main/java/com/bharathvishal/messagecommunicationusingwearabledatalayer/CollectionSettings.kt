@@ -44,7 +44,7 @@ private fun ConfigField(value: String, change: (String) -> Unit, label: String, 
 }
 
 @Composable
-internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
+internal fun ServerSettings(language: String) {
     val context = LocalContext.current
     val prefs = remember(context) { CollectionPreferences(context) }
     fun t(en: String, fr: String) = if (language == AppLanguage.FRENCH) fr else en
@@ -249,11 +249,18 @@ internal fun ServerSettings(language: String, onDiagnostics: () -> Unit = {}) {
     Text(t("Save tests both InfluxDB buckets from the watch. Start checks them again.",
         "Save teste les deux buckets InfluxDB depuis la montre. Start les revérifie."),
         style = MaterialTheme.typography.bodySmall)
-    if (!editing) {
-        TextButton(enabled = !busy, onClick = onDiagnostics) {
-            Text(t("Test InfluxDB connection in Diagnostics", "Tester la connexion InfluxDB dans Diagnostics"))
-        }
-    } else {
+    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
+        url = BuildConfig.PEMESA_INFLUX_URL
+        org = BuildConfig.PEMESA_INFLUX_ORG
+        activity = "activity"
+        wearable = "wearable"
+        token = defaultToken(url, org)
+        tokenVisible = false
+        editing = true
+        clearFieldIssues()
+        notice = t("Defaults loaded. Press Save.", "Valeurs par défaut chargées. Appuyez sur Save.")
+    }) { Text(t("Restore defaults", "Valeurs par défaut")) }
+    if (editing) {
         TextButton(enabled = !busy && custom, onClick = { confirmReset = true }) {
             Text(t("Clear server configuration", "Effacer la configuration du serveur"))
         }
@@ -350,7 +357,7 @@ private class SensorAvailabilityState(private val context: Context) {
         val target = WatchRegistry(context).target
         available = null
         if (target == null) return null
-        val report = runDiagnostics(context, journalOnly = true)
+        val report = runDiagnostics(context, capabilitiesOnly = true)
         val result = report.detail
         val array = result?.optJSONArray("sensors")
         val verified = if (report.code == "OK" && result != null &&

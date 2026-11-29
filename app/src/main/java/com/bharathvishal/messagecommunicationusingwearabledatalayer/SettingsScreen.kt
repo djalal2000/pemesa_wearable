@@ -181,7 +181,7 @@ internal fun SettingsScreen(language: String, onBack: () -> Unit, onLanguageClic
                 } else if (code == "watches") {
                     SmartwatchSettings(language)
                 } else if (code == "server" || code == "watch_config") {
-                    ServerSettings(language, onDiagnostics = { selectedCode = "diagnostics" })
+                    ServerSettings(language)
                 } else if (code == "sensors") {
                     SensorSettings(language)
                 } else if (code == "storage") {

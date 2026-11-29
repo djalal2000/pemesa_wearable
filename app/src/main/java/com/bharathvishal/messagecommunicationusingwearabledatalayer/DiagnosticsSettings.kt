@@ -19,9 +19,10 @@ import java.util.concurrent.TimeUnit
 
 internal data class DiagnosticResult(val code: String, val detail: JSONObject? = null, val roundTripMs: Long = 0)
 
-internal suspend fun runDiagnostics(context: Context, journalOnly: Boolean = false, clearJournal: Boolean = false): DiagnosticResult = withContext(Dispatchers.IO) {
-    val configuration = try { if (journalOnly) null else CollectionPreferences(context).configuration() }
-        catch (_: Exception) { return@withContext DiagnosticResult("CONFIG") }
+internal suspend fun runDiagnostics(context: Context, capabilitiesOnly: Boolean = false): DiagnosticResult = withContext(Dispatchers.IO) {
+    val configuration = if (capabilitiesOnly) null else runCatching {
+        CollectionPreferences(context).takeIf { it.serverConfigured }?.configuration()
+    }.getOrNull()
     val id = UUID.randomUUID().toString()
     val client = Wearable.getMessageClient(context)
     val node = try {
@@ -38,12 +39,12 @@ internal suspend fun runDiagnostics(context: Context, journalOnly: Boolean = fal
     }
     try {
         Tasks.await(client.addListener(listener), 7, TimeUnit.SECONDS)
-        val request = JSONObject().put("id", id).put("journalOnly", journalOnly).put("clearJournal", clearJournal)
+        val request = JSONObject().put("id", id).put("journalOnly", capabilitiesOnly)
         configuration?.let { request.put("version", it.version).put("hash", it.hash) }
         val start = android.os.SystemClock.elapsedRealtime()
         Tasks.await(client.sendMessage(node.id, "/pemesa/diagnostics-v1", request.toString().toByteArray(Charsets.UTF_8)), 7, TimeUnit.SECONDS)
         val answer = withTimeoutOrNull(20000L) { result.await() }
-        if (answer == null) DiagnosticResult("TIMEOUT")
+        if (answer == null || WatchRegistry(context).target != node.id) DiagnosticResult("TIMEOUT")
         else DiagnosticResult("OK", answer, android.os.SystemClock.elapsedRealtime() - start)
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { DiagnosticResult("TIMEOUT") }
@@ -58,137 +59,205 @@ internal fun diagnosticHttpIssue(code: Int): String = when {
     else -> "CONFIG"
 }
 
+internal enum class CheckLevel { OK, WARNING, ERROR, UNKNOWN }
+internal fun batteryCheckLevel(level: Int): CheckLevel = when {
+    level !in 0..100 -> CheckLevel.UNKNOWN
+    level <= 10 -> CheckLevel.ERROR
+    level <= 20 -> CheckLevel.WARNING
+    else -> CheckLevel.OK
+}
+internal fun samplingCheckLevel(target: Double, observed: Double): CheckLevel =
+    if (!target.isFinite() || !observed.isFinite() || target <= 0 || observed < 0) CheckLevel.UNKNOWN
+    else if (kotlin.math.abs(observed - target) > target * 0.20) CheckLevel.WARNING else CheckLevel.OK
+
+private data class DiagnosticCheck(val name: String, val value: String, val level: CheckLevel, val action: String = "")
+
+internal fun sensorDisplayName(key: String, french: Boolean): String {
+    val names = mapOf("accelerometer" to ("Accelerometer" to "Accéléromètre"),
+        "gyroscope" to ("Gyroscope" to "Gyroscope"), "gravity" to ("Gravity" to "Gravité"),
+        "linear" to ("Linear acceleration" to "Accélération linéaire"), "rotation" to ("Rotation" to "Rotation"),
+        "heart" to ("Heart rate" to "Fréquence cardiaque"), "steps" to ("Steps" to "Pas"),
+        "light" to ("Light" to "Luminosité"), "pressure" to ("Pressure" to "Pression"),
+        "fatigue" to ("Fatigue" to "Fatigue"), "magnetometer" to ("Magnetometer" to "Magnétomètre"))
+    return names[key]?.let { if (french) it.second else it.first } ?: key
+}
+
 @Composable
 internal fun DiagnosticsSettings(language: String) {
     val context = LocalContext.current
     val prefs = remember(context) { CollectionPreferences(context) }
     val scope = rememberCoroutineScope()
-    fun t(en: String, fr: String) = if (language == AppLanguage.FRENCH) fr else en
+    val french = language == AppLanguage.FRENCH
+    fun t(en: String, fr: String) = if (french) fr else en
     var report by remember { mutableStateOf<DiagnosticResult?>(null) }
-    var local by remember { mutableStateOf(HealthJournal.snapshot()) }
-    var remote by remember { mutableStateOf<List<HealthEvent>>(emptyList()) }
     var busy by remember { mutableStateOf(true) }
     var notice by remember { mutableStateOf("") }
-    var confirmClear by remember { mutableStateOf(false) }
+    suspend fun refresh() {
+        busy = true; notice = ""
+        try { report = runDiagnostics(context) }
+        finally { busy = false }
+    }
+    LaunchedEffect(Unit) { refresh() }
 
-    LaunchedEffect(Unit) {
-        try {
-            val answer = runDiagnostics(context)
-            report = answer
-            remote = answer.detail?.optJSONArray("journal")?.let { parseHealthJson(it) } ?: emptyList()
-            HealthJournal.add(if (answer.code == "OK" && answer.detail?.optString("error").isNullOrBlank())
-                HealthCode.DIAGNOSTIC_OK else HealthCode.DIAGNOSTIC_FAILED)
-            local = HealthJournal.snapshot()
-        } finally { busy = false }
+    val checks = mutableListOf<DiagnosticCheck>()
+    fun check(name: String, value: String, level: CheckLevel, action: String = "") {
+        checks.add(DiagnosticCheck(name, value, level, action))
     }
-    LaunchedEffect(Unit) {
-        while (isActive) { local = HealthJournal.snapshot(); delay(1500L) }
-    }
-    val rows = mutableListOf<Pair<String, String>>()
     report?.let { answer ->
         val json = answer.detail
-        rows.add(t("Watch", "Montre") to when (answer.code) {
-            "OK" -> if (json?.optString("error").isNullOrBlank()) t("Connected", "Connectée") + " · ${answer.roundTripMs} ms" else t("Error", "Erreur")
-            "NODE" -> t("Not connected", "Non connectée")
-            "CONFIG" -> t("Configuration invalid", "Configuration invalide")
-            else -> t("No response", "Aucune réponse")
-        })
-        if (answer.code == "OK" && json != null) {
+        val connected = answer.code == "OK" && json != null
+        check(t("Watch", "Montre"),
+            if (connected) t("Connected", "Connectée") else t("Unavailable", "Indisponible"),
+            if (connected) CheckLevel.OK else CheckLevel.ERROR,
+            if (connected) "" else t("Connect the watch, launch PEMESA and retry.", "Connectez la montre, lancez PEMESA puis réessayez."))
+        val configured = prefs.serverConfigured && runCatching { prefs.activeTokenForSettings() != null }.getOrDefault(false)
+        val registry = WatchRegistry(context)
+        val watchId = registry.list().firstOrNull { it.node == registry.target }?.id
+        val missing = ConfigSection.entries.filter { watchId == null || prefs.sectionConfirmedAt(watchId, it) <= 0L }
+        val configMatch = json?.optString("configuration", "").orEmpty()
+        check(t("Configuration", "Configuration"),
+            when { !configured -> t("InfluxDB not configured", "InfluxDB non configuré")
+                configMatch == "MISMATCH" -> t("Watch settings differ", "Paramètres différents")
+                missing.isNotEmpty() -> t("Save required", "Save requis")
+                configMatch == "MATCH" -> t("Confirmed", "Confirmée")
+                else -> t("Not verified", "Non vérifiée") },
+            when { !configured || configMatch == "MISMATCH" -> CheckLevel.ERROR
+                missing.isNotEmpty() -> CheckLevel.WARNING
+                configMatch == "MATCH" -> CheckLevel.OK
+                else -> CheckLevel.UNKNOWN },
+            when { !configured -> t("Configure InfluxDB and press Save.", "Configurez InfluxDB puis appuyez sur Save.")
+                configMatch == "MISMATCH" -> t("Save InfluxDB, Sensors and Acquisition again.", "Confirmez InfluxDB, Capteurs et Acquisition avec Save.")
+                missing.isNotEmpty() -> t("Confirm: ", "Confirmez : ") + missing.joinToString { when (it) {
+                    ConfigSection.SERVER -> "InfluxDB"
+                    ConfigSection.SENSORS -> t("Sensors", "Capteurs")
+                    ConfigSection.ACQUISITION -> "Acquisition"
+                } }
+                else -> "" })
+        if (connected && json != null) {
+            if (json.optString("error").isNotBlank()) check(t("Watch check", "Contrôle montre"),
+                t("Incomplete", "Incomplet"), CheckLevel.ERROR, t("Reopen PEMESA and retry.", "Relancez PEMESA puis réessayez."))
             val probe = json.optJSONObject("probe")
+            val issue = probe?.let { influxProbeStatus(it.optInt("activity"), it.optInt("wearable"), it.optString("error")) }
             val influx = when {
-                json.optBoolean("busy") -> t("Busy", "Occupé")
-                probe == null -> t("Not tested", "Non testé")
-                else -> {
-                    val issue = influxProbeStatus(probe.optInt("activity"), probe.optInt("wearable"), probe.optString("error"))
-                    issue + " · activity: " + probe.optInt("activity").takeIf { it > 0 }.let { it?.toString() ?: "—" } +
-                        " · wearable: " + probe.optInt("wearable").takeIf { it > 0 }.let { it?.toString() ?: "—" }
-                }
+                json.optBoolean("busy") -> t("Test deferred", "Test différé") to t("Stop collection and wait for pending writes, then retry.", "Arrêtez la collecte, attendez les envois puis réessayez.")
+                issue == "OK" -> t("Both buckets accessible", "Deux buckets accessibles") to ""
+                issue == "AUTH" -> t("Access denied", "Accès refusé") to t("Check token, organization and write permissions.", "Vérifiez le jeton, l’organisation et les droits d’écriture.")
+                issue == "BUCKET" -> t("Resource not found", "Ressource introuvable") to t("Check URL, organization and bucket names.", "Vérifiez l’URL, l’organisation et les buckets.")
+                issue == "TLS" -> t("HTTPS error", "Erreur HTTPS") to t("Check the server certificate and watch date.", "Vérifiez le certificat et la date de la montre.")
+                issue == "DNS" || issue == "ENDPOINT" -> t("Server address error", "Erreur d’adresse") to t("Check the HTTPS URL.", "Vérifiez l’URL HTTPS.")
+                issue == "NETWORK" -> t("Network unavailable", "Réseau indisponible") to t("Restore Internet access on the watch.", "Rétablissez Internet sur la montre.")
+                issue == "SERVER" -> t("Server unavailable", "Serveur indisponible") to t("Check InfluxDB and retry.", "Vérifiez InfluxDB puis réessayez.")
+                issue == "CONFIG" -> t("Invalid settings", "Réglages invalides") to t("Review InfluxDB settings and press Save.", "Vérifiez InfluxDB puis appuyez sur Save.")
+                else -> t("Not tested", "Non testé") to t("Confirm configuration and retry.", "Confirmez les paramètres puis réessayez.")
             }
-            rows.add("InfluxDB" to influx)
-            json.optJSONArray("sensors")?.let { array ->
-                val available = (0 until array.length()).map { array.optString(it) }.toSet()
-                val selected = prefs.sensors
-                val missing = selected - available
-                rows.add(t("Sensors", "Capteurs") to when {
-                    selected.isEmpty() -> t("None selected", "Aucun sélectionné")
-                    missing.isEmpty() -> "${selected.size}/${selected.size} OK"
-                    else -> t("Missing: ", "Manquants : ") + missing.sorted().joinToString()
-                })
-            }
+            check("InfluxDB", influx.first, when {
+                json.optBoolean("busy") || issue == null -> CheckLevel.UNKNOWN
+                issue == "OK" -> CheckLevel.OK
+                else -> CheckLevel.ERROR
+            }, influx.second)
+            val array = json.optJSONArray("sensors")
+            val selected = prefs.sensors
+            val unavailable = if (array == null) emptySet() else selected - (0 until array.length()).map { array.optString(it) }.toSet()
+            check(t("Sensors", "Capteurs"),
+                when { selected.isEmpty() -> t("None selected", "Aucun sélectionné")
+                    array == null -> t("Not verified", "Non vérifiés")
+                    unavailable.isNotEmpty() -> unavailable.sorted().joinToString { sensorDisplayName(it, french) }
+                    else -> "${selected.size}/${selected.size} " + t("available", "disponibles") },
+                when { selected.isEmpty() || unavailable.isNotEmpty() -> CheckLevel.ERROR
+                    array == null -> CheckLevel.UNKNOWN
+                    else -> CheckLevel.OK },
+                when { selected.isEmpty() -> t("Select sensors and press Save.", "Sélectionnez les capteurs puis appuyez sur Save.")
+                    unavailable.isNotEmpty() -> t("Check watch permissions or deselect unsupported sensors.", "Vérifiez les autorisations ou retirez les capteurs indisponibles.")
+                    else -> "" })
             val battery = json.optInt("battery", -1)
-            rows.add(t("Battery", "Batterie") to if (battery in 0..100) "$battery %" else "—")
-            rows.add(t("RAM available", "RAM disponible") to if (json.has("freeMb")) "${json.optLong("freeMb")} MB" else "—")
-            rows.add(t("Temperature", "Température") to when (json.optInt("thermalStatus", -1)) {
-                0 -> t("Normal", "Normale")
-                1, 2 -> t("Elevated", "Élevée")
-                3 -> t("High", "Haute")
-                4, 5, 6 -> t("Critical", "Critique")
-                else -> "—"
-            })
-            json.optJSONObject("writes")?.let {
-                rows.add(t("Writes", "Écritures") to t("Pending: ", "En attente : ") + it.optLong("pending") +
-                    t(" · Failed: ", " · Échecs : ") + it.optLong("failures"))
+            val batteryLevel = batteryCheckLevel(battery)
+            check(t("Battery", "Batterie"), if (battery in 0..100) "$battery %" else "—", batteryLevel,
+                if (batteryLevel == CheckLevel.WARNING || batteryLevel == CheckLevel.ERROR) t("Charge the watch before collection.", "Rechargez la montre avant la collecte.") else "")
+            val memoryLevel = if (!json.has("lowMemory")) CheckLevel.UNKNOWN else if (json.optBoolean("lowMemory")) CheckLevel.WARNING else CheckLevel.OK
+            check("RAM", if (json.has("freeMb")) "${json.optLong("freeMb")} MB" else "—", memoryLevel,
+                if (memoryLevel == CheckLevel.WARNING) t("Close unused apps.", "Fermez les applications inutilisées.") else "")
+            val thermal = json.optInt("thermalStatus", -1)
+            check(t("Temperature", "Température"), when (thermal) {
+                0 -> t("Normal", "Normale"); 1, 2 -> t("Elevated", "Élevée"); 3 -> t("High", "Haute")
+                4, 5, 6 -> t("Critical", "Critique"); else -> "—"
+            }, when (thermal) { 0 -> CheckLevel.OK; 1, 2, 3 -> CheckLevel.WARNING; 4, 5, 6 -> CheckLevel.ERROR; else -> CheckLevel.UNKNOWN },
+                if (thermal in 1..6) t("Let the watch cool down.", "Laissez refroidir la montre.") else "")
+            json.optJSONObject("writes")?.let { writes ->
+                val pending = writes.optLong("pending")
+                val failures = writes.optLong("failures")
+                val failed = writes.optString("activity") == "ERROR" || writes.optString("wearable") == "ERROR"
+                val accepted = writes.optString("activity") == "OK" && writes.optString("wearable") == "OK"
+                check(t("Transmission", "Transmission"),
+                    t("Pending: ", "En attente : ") + pending + t(" · Failed: ", " · Échecs : ") + failures,
+                    when { failed -> CheckLevel.ERROR; pending > 0 || failures > 0 -> CheckLevel.WARNING
+                        accepted -> CheckLevel.OK; else -> CheckLevel.UNKNOWN },
+                    when { failed -> t("Check Internet and InfluxDB.", "Vérifiez Internet et InfluxDB.")
+                        pending > 0 -> t("Keep PEMESA running until writes finish.", "Laissez PEMESA actif jusqu’à la fin des envois.")
+                        failures > 0 -> t("Previous write failures. Review the session report.", "Échecs antérieurs. Consultez le bilan de collecte.")
+                        else -> "" })
             }
-            json.optJSONObject("acquisition")?.let {
-                val hz = it.optDouble("observedHz", Double.NaN)
-                rows.add(t("Timer", "Timer") to "${it.optLong("targetHz")} Hz · " +
-                    if (hz.isFinite()) String.format(java.util.Locale.ROOT, "%.1f Hz", hz) else "—")
+            json.optJSONObject("acquisition")?.let { acquisition ->
+                val target = acquisition.optDouble("targetHz", Double.NaN)
+                val observed = acquisition.optDouble("observedHz", Double.NaN)
+                val running = acquisition.optBoolean("running") && !acquisition.optBoolean("paused")
+                val level = if (running) samplingCheckLevel(target, observed) else CheckLevel.UNKNOWN
+                check(t("Sampling", "Échantillonnage"),
+                    if (running && observed.isFinite()) String.format(java.util.Locale.ROOT, "%.1f / %.0f Hz", observed, target)
+                    else t("Not measured", "Non mesuré"), level,
+                    if (level == CheckLevel.WARNING) t("Reduce sampling frequency or close unused apps.", "Réduisez la fréquence ou fermez les applications inutilisées.") else "")
             }
         }
     }
-    val entries = (local.map { "PHONE" to it } + remote.map { "WATCH" to it }).sortedByDescending { it.second.time }
-    val formatter = remember { java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT) }
-    fun eventLine(source: String, event: HealthEvent): String =
-        "${formatter.format(java.util.Date(event.time))} [$source] [${event.code.level}] ${event.code.module}: ${event.code.name}" +
-            (event.value?.let { " ($it)" } ?: "") + if (event.count > 1) " ×${event.count}" else ""
-    val text = buildString {
-        appendLine("PEMESA diagnostics")
-        rows.forEach { (label, value) -> appendLine("$label: $value") }
-        appendLine(t("Technical journal", "Journal technique"))
-        entries.forEach { (source, event) -> appendLine(eventLine(source, event)) }
+    fun status(level: CheckLevel): String = when (level) {
+        CheckLevel.OK -> "OK"
+        CheckLevel.WARNING -> t("Warning", "Attention")
+        CheckLevel.ERROR -> t("Problem", "Problème")
+        CheckLevel.UNKNOWN -> t("Not verified", "Non vérifié")
     }
-
+    val errors = checks.count { it.level == CheckLevel.ERROR }
+    val warnings = checks.count { it.level == CheckLevel.WARNING }
+    val unknown = checks.count { it.level == CheckLevel.UNKNOWN }
+    val headline = when {
+        busy -> t("Checking…", "Vérification…")
+        errors > 0 -> t("$errors problem(s) detected", "$errors problème(s) détecté(s)")
+        warnings > 0 -> t("$warnings warning(s)", "$warnings point(s) à vérifier")
+        unknown > 0 -> t("Checks incomplete", "Vérifications incomplètes")
+        else -> t("All checks passed", "Tous les contrôles sont OK")
+    }
+    Text(headline, style = MaterialTheme.typography.titleLarge)
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    rows.forEach { (label, value) ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(label, Modifier.weight(0.38f), style = MaterialTheme.typography.bodyMedium)
-            Text(value, Modifier.weight(0.62f), style = MaterialTheme.typography.bodyMedium)
+    checks.forEach { row ->
+        val color = when (row.level) {
+            CheckLevel.ERROR -> MaterialTheme.colorScheme.error
+            CheckLevel.WARNING -> androidx.compose.ui.graphics.Color(0xFF965018)
+            CheckLevel.OK -> MaterialTheme.colorScheme.primary
+            CheckLevel.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(row.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Text(status(row.level), color = color, style = MaterialTheme.typography.labelMedium)
+            }
+            Text(row.value, style = MaterialTheme.typography.bodyMedium)
+            if (row.action.isNotBlank()) Text(row.action, color = color, style = MaterialTheme.typography.bodySmall)
         }
         HorizontalDivider()
     }
-    Text(t("Journal", "Journal") + " · " + entries.size, style = MaterialTheme.typography.titleMedium)
-    Text("INFO ${entries.count { it.second.code.level == "INFO" }}  ·  WARNING ${entries.count { it.second.code.level == "WARNING" }}  ·  ERROR ${entries.count { it.second.code.level == "ERROR" }}  ·  CRITICAL ${entries.count { it.second.code.level == "CRITICAL" }}",
-        style = MaterialTheme.typography.labelSmall)
-    entries.take(10).forEach { (source, event) ->
-        Text(eventLine(source, event), style = MaterialTheme.typography.bodySmall)
-    }
-    if (entries.size > 10) Text(t("Full journal in copied report.", "Journal complet dans le rapport copié."), style = MaterialTheme.typography.bodySmall)
-    if (!busy && rows.isEmpty() && entries.isEmpty()) Text(t("No events", "Aucun événement"))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = {
+        OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = { scope.launch { refresh() } }) {
+            Text(t("Refresh", "Actualiser"))
+        }
+        OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy && checks.isNotEmpty(), onClick = {
+            val text = buildString {
+                appendLine("PEMESA — " + headline)
+                checks.forEach { row ->
+                    appendLine("${row.name}: ${row.value} [${status(row.level)}]")
+                    if (row.action.isNotBlank()) appendLine(row.action)
+                }
+            }
             (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.setPrimaryClip(ClipData.newPlainText("PEMESA diagnostics", text))
             notice = t("Copied", "Copié")
-        }) { Text(t("Copy report", "Copier le rapport")) }
-        OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = { confirmClear = true }) { Text(t("Clear", "Effacer")) }
+        }) { Text(t("Copy report", "Copier")) }
     }
     if (notice.isNotBlank()) Text(notice, style = MaterialTheme.typography.bodySmall)
-    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false },
-        title = { Text(t("Clear diagnostic journal?", "Effacer le journal ?")) },
-        confirmButton = { TextButton(onClick = {
-            confirmClear = false
-            busy = true
-            scope.launch {
-                try {
-                    HealthJournal.clear()
-                    local = emptyList()
-                    val answer = runDiagnostics(context, journalOnly = true, clearJournal = true)
-                    val cleared = answer.code == "OK" && answer.detail?.optBoolean("journalCleared") == true
-                    if (cleared) remote = answer.detail?.optJSONArray("journal")?.let { parseHealthJson(it) } ?: emptyList()
-                    report = null
-                    notice = if (cleared) t("Journal cleared", "Journal effacé")
-                        else t("Phone cleared; watch not cleared", "Téléphone effacé ; montre non effacée")
-                } finally { busy = false }
-            }
-        }) { Text(t("Clear", "Effacer")) } },
-        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(t("Cancel", "Annuler")) } })
 }

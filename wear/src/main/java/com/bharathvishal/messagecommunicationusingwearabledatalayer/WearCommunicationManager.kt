@@ -135,6 +135,10 @@ class WearCommunicationManager(
     private var reportEnd = 0L
     private var reportBatteryStart = -1
     private var reportBatteryEnd = -1
+    private var reportSensors = emptySet<String>()
+    private var reportSelectedSensors = emptySet<String>()
+    private var reportInterval = 10
+    private var acquisitionInterval = 10
     private var lastReportJson = ""
 
     private fun batteryPercent(): Int {
@@ -152,7 +156,10 @@ class WearCommunicationManager(
             .put("session", id).put("watchId", watchId)
             .put("startedAt", sessionEpoch).put("endedAt", reportEnd)
             .put("durationMs", reportDuration).put("hz", 1000L / samplingPeriodMs)
-            .put("samples", sequence).put("batteryStart", reportBatteryStart)
+            .put("samples", sequence).put("participantId", sessionPersonId)
+            .put("sensors", org.json.JSONArray(reportSensors.sorted()))
+            .put("selectedSensors", org.json.JSONArray(reportSelectedSensors.sorted()))
+            .put("intervalSeconds", reportInterval).put("batteryStart", reportBatteryStart)
             .put("batteryEnd", reportBatteryEnd).put("stopVerified", true)
         val encoded = org.json.JSONObject().put("owner", owner).put("report", report).toString()
         if (encoded != lastReportJson) {
@@ -417,22 +424,15 @@ class WearCommunicationManager(
                         .put("lowMemory", memory.lowMemory).put("freeMb", memory.availMem / 1048576L)
                         .put("thermalStatus", thermalMonitor.status)
                         .put("writes", combinedWriteStatus())
-                    if (request.optBoolean("journalOnly")) {
-                        if (request.optBoolean("clearJournal")) {
-                            val owner = withContext(Dispatchers.IO) { configurationStore.load(node) }
-                            if (owner != null) {
-                                HealthJournal.clear()
-                                reply.put("journalCleared", true)
-                            } else reply.put("journalCleared", false)
-                        }
-                        reply.put("journalOnly", true)
-                    } else if (sensorTimer != null || startJob?.isActive == true || transmit.pendingCount() > 0L) {
-                        reply.put("busy", true)
-                    } else {
+                    if (!request.optBoolean("journalOnly")) {
                         val saved = withContext(Dispatchers.IO) { configurationStore.load(node) }
-                        val server = saved?.takeIf { configMatches(request.optString("version"), request.optString("hash"), it.version, it.hash) }
-                            ?.json()?.optJSONObject("server")
-                        reply.put("probe", transmit.diagnose(server))
+                        val matches = saved != null && configMatches(request.optString("version"), request.optString("hash"), saved.version, saved.hash)
+                        reply.put("configuration", if (matches) "MATCH" else "MISMATCH")
+                        if (sensorTimer != null || startJob?.isActive == true || configJob?.isActive == true || transmit.pendingCount() > 0L) {
+                            reply.put("busy", true)
+                        } else if (matches) {
+                            reply.put("probe", transmit.diagnose(saved?.json()?.optJSONObject("server")))
+                        }
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { reply.put("error", "WATCH") }
@@ -445,7 +445,7 @@ class WearCommunicationManager(
                         .put("samples", sequence).put("targetHz", 1000L / samplingPeriodMs)
                         .put("observedHz", hz ?: org.json.JSONObject.NULL)
                 }
-                reply.put("acquisition", snapshot).put("journal", HealthJournal.snapshot().toHealthJson())
+                reply.put("acquisition", snapshot)
                 Wearable.getMessageClient(context).sendMessage(node, "/pemesa/diagnostics-v1",
                     reply.toString().toByteArray(StandardCharsets.UTF_8))
             }
@@ -523,6 +523,7 @@ class WearCommunicationManager(
                         persistSessionReport()
                         enabledSensors = keys
                         samplingPeriodMs = 1000L / hz
+                        acquisitionInterval = interval
                         pendingSamples = SampleBatch(batchSizeFor(hz, interval))
                         studyMetadata = org.json.JSONObject()
                         sessionId = session
@@ -929,6 +930,14 @@ class WearCommunicationManager(
             reportEnd = 0L
             reportBatteryStart = batteryPercent()
             reportBatteryEnd = -1
+            reportInterval = acquisitionInterval
+            reportSelectedSensors = enabledSensors.toSet()
+            reportSensors = listOf("accelerometer" to Sensor.TYPE_ACCELEROMETER, "gyroscope" to Sensor.TYPE_GYROSCOPE,
+                "gravity" to Sensor.TYPE_GRAVITY, "linear" to Sensor.TYPE_LINEAR_ACCELERATION,
+                "rotation" to Sensor.TYPE_ROTATION_VECTOR, "heart" to Sensor.TYPE_HEART_RATE,
+                "steps" to Sensor.TYPE_STEP_COUNTER, "light" to Sensor.TYPE_LIGHT, "pressure" to Sensor.TYPE_PRESSURE,
+                "magnetometer" to Sensor.TYPE_MAGNETIC_FIELD).filter { it.second in availableSensors }.map { it.first }.toSet() +
+                (if ("fatigue" in enabledSensors) setOf("fatigue") else emptySet())
             lastReportJson = ""
             sensorTimer = fixedRateTimer("sensorTimer", true, 100, samplingPeriodMs) {
                 synchronized(recordingLock) {

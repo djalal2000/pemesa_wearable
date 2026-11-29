@@ -47,38 +47,48 @@ internal fun <T> exactReportSelection(items: List<T>, ids: Set<String>, idOf: (T
 }
 
 /** Human-readable UTF-8 session report. No raw measurements or credentials. */
-internal fun sessionReportsText(reports: List<SessionReport>): String = buildString {
-    appendLine("PEMESA — Collection reports")
+internal fun sessionReportsText(reports: List<SessionReport>, french: Boolean = false): String = buildString {
+    appendLine(if (french) "PEMESA — Bilans de collecte" else "PEMESA — Collection reports")
     for (report in reports) {
-        val data = report.data
         appendLine()
-        appendLine("Session: ${report.id}")
-        appendLine("Watch: ${data.getString("watchId")}")
-        appendLine("Start: ${Date(data.getLong("startedAt"))}")
-        appendLine("End: ${Date(data.getLong("endedAt"))}")
-        appendLine("Start (epoch ms): ${data.getLong("startedAt")}")
-        appendLine("End (epoch ms): ${data.getLong("endedAt")}")
-        appendLine("Duration (ms, including pauses): ${data.getLong("durationMs")}")
-        appendLine("Target frequency (Hz): ${data.getLong("hz")}")
-        appendLine("Timer samples: ${data.getLong("samples")}")
-        for (bucket in listOf("activity", "wearable")) {
-            appendLine("$bucket accepted: ${data.getLong(bucket + "Accepted")}")
-            appendLine("$bucket unconfirmed: ${data.getLong(bucket + "Unconfirmed")}")
-            appendLine("$bucket pending: ${data.getLong(bucket + "Pending")}")
-        }
-        appendLine("Pending batches: ${report.pending}")
-        appendLine("Battery start: ${data.getInt("batteryStart").takeIf { it >= 0 }?.let { "$it %" } ?: "—"}")
-        appendLine("Battery end: ${data.getInt("batteryEnd").takeIf { it >= 0 }?.let { "$it %" } ?: "—"}")
-        appendLine("Stop verified: ${data.getBoolean("stopVerified")}")
-        appendLine("Transmission: " + when {
-            report.pending > 0 -> "PENDING"
-            report.unconfirmed > 0 -> "UNCONFIRMED"
-            data.getLong("activityAccepted") + data.getLong("wearableAccepted") == 0L -> "NO_CONFIRMED_WRITES"
-            else -> "ALL_SUBMITTED_WRITES_ACCEPTED"
-        })
+        sessionSummaryRows(report, french).forEach { (label, value) -> appendLine("$label: $value") }
     }
-    appendLine()
-    appendLine("Accepted counts reflect HTTP responses; timer samples are not individual sensor events.")
+}
+
+internal fun sessionSummaryRows(report: SessionReport, french: Boolean): List<Pair<String, String>> {
+    val data = report.data
+    fun t(en: String, fr: String) = if (french) fr else en
+    val unknown = t("Not recorded", "Non renseigné")
+    fun sensors(field: String): String {
+        val array = data.optJSONArray(field) ?: return unknown
+        return (0 until array.length()).map { sensorDisplayName(array.optString(it), french) }.joinToString()
+            .ifBlank { t("None", "Aucun") }
+    }
+    val seconds = data.getLong("durationMs") / 1000
+    val duration = String.format(java.util.Locale.ROOT, "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    val accepted = data.getLong("activityAccepted") + data.getLong("wearableAccepted")
+    val transmission = when {
+        report.pending > 0 -> t("Pending", "En attente")
+        report.unconfirmed > 0 -> t("Unconfirmed writes", "Écritures non confirmées")
+        accepted == 0L -> t("No confirmed writes", "Aucune écriture confirmée")
+        else -> t("All submitted writes accepted", "Envois soumis acceptés")
+    }
+    return buildList {
+        add(t("Participant ID", "ID participant") to data.optString("participantId").ifBlank { unknown })
+        add(t("Start", "Début") to DateFormat.getDateTimeInstance().format(Date(data.getLong("startedAt"))))
+        add(t("End", "Fin") to DateFormat.getDateTimeInstance().format(Date(data.getLong("endedAt"))))
+        add(t("Duration", "Durée") to duration)
+        add(t("Selected signals", "Signaux sélectionnés") to sensors("selectedSensors"))
+        add(t("Activated signals", "Signaux activés") to sensors("sensors"))
+        add(t("Target frequency", "Fréquence demandée") to "${data.getLong("hz")} Hz")
+        add(t("Batch interval (activity)", "Intervalle des lots (activité)") to data.optInt("intervalSeconds").takeIf { it > 0 }?.let { "$it s" }.orEmpty().ifBlank { unknown })
+        add(t("Timer samples", "Échantillons du timer") to data.getLong("samples").toString())
+        add("Transmission" to transmission)
+        add(t("Accepted records (activity / wearable)", "Enregistrements acceptés (activity / wearable)") to "${data.getLong("activityAccepted")} / ${data.getLong("wearableAccepted")}")
+        add(t("Unconfirmed records", "Enregistrements non confirmés") to report.unconfirmed.toString())
+        add(t("Pending batches", "Lots en attente") to report.pending.toString())
+        add(t("Session ID", "ID session") to report.id)
+    }
 }
 
 /** Dedicated local history, not the server suggestion history and never InfluxDB deletion. */
@@ -172,7 +182,7 @@ internal fun SessionHistoryPanel(language: String) {
                         else runCatching {
                             val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Cannot open export")
                             stream.use {
-                                it.write(sessionReportsText(reports).toByteArray(Charsets.UTF_8))
+                                it.write(sessionReportsText(reports, language == AppLanguage.FRENCH).toByteArray(Charsets.UTF_8))
                             }
                         }.isSuccess
                     }
@@ -268,15 +278,10 @@ internal fun SessionHistoryPanel(language: String) {
                     expanded = if (item.id in expanded) expanded - item.id else expanded + item.id
                 }) { Text(if (item.id in expanded) t("Hide details", "Masquer") else t("Details", "Détails")) }
                 if (item.id in expanded) {
-                    Text(t("Session ID: ", "ID de session : ") + item.id, style = MaterialTheme.typography.bodySmall)
-                    Text(t("Target frequency: ", "Fréquence demandée : ") + data.getLong("hz") + " Hz")
-                    Text(t("Activity records accepted: ", "Enregistrements activité acceptés : ") + data.getLong("activityAccepted"))
-                    Text(t("Wearable records accepted: ", "Enregistrements montre acceptés : ") + data.getLong("wearableAccepted"))
-                    Text(t("Unconfirmed records: ", "Enregistrements non confirmés : ") + item.unconfirmed)
-                    Text(t("Pending batches: ", "Lots en attente : ") + item.pending)
-                    fun battery(key: String) = data.getInt(key).let { if (it < 0) "—" else "$it %" }
-                    Text(t("Watch battery at start: ", "Batterie montre au début : ") + battery("batteryStart"))
-                    Text(t("Watch battery at Stop: ", "Batterie montre à Stop : ") + battery("batteryEnd"))
+                    sessionSummaryRows(item, language == AppLanguage.FRENCH).forEach { (label, value) ->
+                        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(value, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
         }
