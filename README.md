@@ -158,7 +158,7 @@ PEMESA_INFLUX_ORG=your-organization
 PEMESA_INFLUX_TOKEN=your-write-only-token
 ```
 
-The default is restricted to the configured HTTPS URL and organization. Save the form once to confirm the settings. Without these build values, manual entry remains available. Never commit real tokens. A token included in an APK is extractable even if masked in the UI; use this option only for controlled internal APK distribution with a dedicated, restricted write token. Public APKs should omit it and use separate credentials or a backend.
+The default is restricted to the configured HTTPS URL and organization. Save the form once to confirm the settings. The default build prefills the institutional URL and organization, with buckets `activity` and `wearable`. The API token is never included in the public build; enter it manually or supply it locally for a private build. Existing saved server settings remain unchanged. Never commit real tokens. A token included in an APK is extractable even if masked in the UI; use this option only for controlled internal APK distribution with a dedicated, restricted write token. Public APKs should omit it and use separate credentials or a backend.
 
 ### Watch detection
 
