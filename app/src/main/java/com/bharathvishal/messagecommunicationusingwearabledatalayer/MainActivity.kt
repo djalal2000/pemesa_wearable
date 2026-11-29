@@ -308,15 +308,14 @@ fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.E
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .heightIn(min = viewportHeight)
-                    .padding(24.dp)
-                    .zIndex(1f),
+                    .padding(24.dp),
                 verticalArrangement = Arrangement.Top,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 SimpleTopAppBar(onMenuItemClick, language, watchConnected, configurationConfirmed)
-    
+
                 Spacer(modifier = Modifier.weight(1f))
-    
+
                 Surface(
                     modifier = Modifier.fillMaxWidth().alpha(formOpacity.value),
                     shape = RoundedCornerShape(24.dp),
@@ -333,7 +332,7 @@ fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.E
                                 .fillMaxWidth()
                                 .padding(bottom = 16.dp)
                         )
-    
+
                         DropdownField(
                             label = tr("Select a profession"),
                             options = professions,
@@ -341,7 +340,7 @@ fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.E
                             onOptionSelected = { professionFull = it },
                             displayOption = { tr(it) }
                         )
-    
+
                         Button(
                             onClick = {
                                 val intent = Intent(context, ValidationActivity::class.java).apply {
@@ -360,7 +359,7 @@ fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.E
                         ) {
                             Text(tr("Confirm"), fontSize = 18.sp)
                         }
-    
+
                         Button(
                             onClick = {
                                 id = ""
