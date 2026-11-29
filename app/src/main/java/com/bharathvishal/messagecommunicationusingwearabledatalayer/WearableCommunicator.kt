@@ -19,7 +19,8 @@ internal data class InfluxWriteStatus(
     val activity: String,
     val wearable: String,
     val pending: Long,
-    val failures: Long
+    val failures: Long,
+    val lastAcceptedAgeMs: Long = -1L
 )
 
 class WearableCommunicator(
@@ -63,7 +64,8 @@ class WearableCommunicator(
             if (solicited && reply.optString("id") != influxRequestId) return
             val status = InfluxWriteStatus(
                 reply.getString("activity"), reply.getString("wearable"),
-                reply.getLong("pending"), reply.getLong("failures")
+                reply.getLong("pending"), reply.getLong("failures"),
+                reply.optLong("lastAcceptedAgeMs", -1L)
             )
             if (validInfluxStatus(status) && influxOrder.accept(event.sourceNodeId,
                     reply.optString("stream"), reply.optLong("revision", -1L), solicited)) {
@@ -265,7 +267,8 @@ class WearableCommunicator(
         if (reply == null || node != registry.target || node != lastNodeId || listenerRegistration == null) return
         val status = runCatching {
             InfluxWriteStatus(reply.getString("activity"), reply.getString("wearable"),
-                reply.getLong("pending"), reply.getLong("failures"))
+                reply.getLong("pending"), reply.getLong("failures"),
+                reply.optLong("lastAcceptedAgeMs", -1L))
         }.getOrNull() ?: return
         if (validInfluxStatus(status) && influxOrder.accept(node, reply.optString("stream"),
                 reply.optLong("revision", -1L), true)) onInfluxStatus?.invoke(status)

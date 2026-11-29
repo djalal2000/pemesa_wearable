@@ -180,13 +180,15 @@ internal fun DiagnosticsSettings(language: String) {
                 val pending = writes.optLong("pending")
                 val failures = writes.optLong("failures")
                 val failed = writes.optString("activity") == "ERROR" || writes.optString("wearable") == "ERROR"
+                val retrying = writes.optString("activity") == "RETRYING" || writes.optString("wearable") == "RETRYING"
                 val accepted = writes.optString("activity") == "OK" && writes.optString("wearable") == "OK"
                 check(t("Transmission", "Transmission"),
-                    t("Pending: ", "En attente : ") + pending + t(" · Failed: ", " · Échecs : ") + failures,
-                    when { failed -> CheckLevel.ERROR; pending > 0 || failures > 0 -> CheckLevel.WARNING
+                    (if (retrying) t("Retrying · ", "Retransmission · ") else "") +
+                        t("Pending: ", "En attente : ") + pending + t(" · Failed: ", " · Échecs : ") + failures,
+                    when { failed -> CheckLevel.ERROR; retrying || pending > 0 || failures > 0 -> CheckLevel.WARNING
                         accepted -> CheckLevel.OK; else -> CheckLevel.UNKNOWN },
                     when { failed -> t("Check Internet and InfluxDB.", "Vérifiez Internet et InfluxDB.")
-                        pending > 0 -> t("Keep PEMESA running until writes finish.", "Laissez PEMESA actif jusqu’à la fin des envois.")
+                        retrying || pending > 0 -> t("Keep PEMESA running until writes finish.", "Laissez PEMESA actif jusqu’à la fin des envois.")
                         failures > 0 -> t("Previous write failures. Review the session report.", "Échecs antérieurs. Consultez le bilan de collecte.")
                         else -> "" })
             }

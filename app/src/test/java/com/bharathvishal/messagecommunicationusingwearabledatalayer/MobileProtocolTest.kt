@@ -44,6 +44,16 @@ class MobileProtocolTest {
         assertTrue(validInfluxStatus(InfluxWriteStatus("OK", "OK", 0, 0)))
     }
 
+    @Test fun retriesAndConfirmationAgeAreReportedSeparately() {
+        val retry = InfluxWriteStatus("RETRYING", "OK", 2, 0, 4300L)
+        assertTrue(validInfluxStatus(retry))
+        assertEquals(InfluxDisplayState.RETRYING, influxDisplayState(retry))
+        assertEquals(4L, lastConfirmationSeconds(retry))
+        assertEquals(InfluxDisplayState.FAILED, influxDisplayState(retry.copy(wearable = "ERROR")))
+        assertNull(lastConfirmationSeconds(retry.copy(lastAcceptedAgeMs = -1L)))
+        assertFalse(validInfluxStatus(retry.copy(lastAcceptedAgeMs = -2L)))
+    }
+
     @Test fun localizationDoesNotChangeProtocolLabels() {
         val labels = ActivityLabels.defaults("AS")
         assertEquals("Bed bathing", labels.first())

@@ -45,12 +45,16 @@ class ValidationActivity : AppCompatActivity() {
         if (status != null) {
             if (status.failures > lastAlertFailures) {
                 HealthJournal.add(HealthCode.FAILURES_REPORTED, status.failures)
-                if (isRecording && alert != InfluxAlert.LOST) optionalHapticAlert()
+                if (isRecording && alert != InfluxAlert.LOST && alert != InfluxAlert.RETRYING) optionalHapticAlert()
             }
             lastAlertFailures = status.failures
         }
         if (isRecording || commandUncertain) {
             when (alert) {
+                InfluxAlert.RETRYING -> {
+                    optionalHapticAlert()
+                    Toast.makeText(this, commandText("InfluxDB retrying.", "Retransmission InfluxDB en cours."), Toast.LENGTH_LONG).show()
+                }
                 InfluxAlert.LOST -> {
                     optionalHapticAlert()
                     Toast.makeText(this, commandText("InfluxDB write failed. Check Diagnostics.",
@@ -78,6 +82,10 @@ class ValidationActivity : AppCompatActivity() {
                 text = commandText("Write failed", "Échec d’écriture") + " ($buckets)"
                 color = "#FFB8C0"
             }
+            InfluxDisplayState.RETRYING -> {
+                text = commandText("Retrying transmission", "Retransmission en cours")
+                color = "#FFD7A6"
+            }
             InfluxDisplayState.PREVIOUS_FAILURES -> {
                 val previous = requireNotNull(status)
                 text = if (previous.activity == "OK" || previous.wearable == "OK")
@@ -94,14 +102,21 @@ class ValidationActivity : AppCompatActivity() {
                 color = "#FFD7A6"
             }
             InfluxDisplayState.NO_WRITES -> {
-                text = commandText("No writes yet", "Aucune écriture")
+                text = commandText("Awaiting first write", "En attente d’écriture")
                 color = "#D8E7E4"
             }
         }
         val pending = status?.pending ?: 0L
-        binding.influxStatusTv.text = if (pending > 0) {
-            "● $text · " + commandText("$pending pending", "$pending en attente")
-        } else "● $text"
+        val age = status?.let(::lastConfirmationSeconds)
+        val confirmation = age?.let {
+            val duration = if (it < 60L) "$it s" else if (it < 3600L) "${it / 60} min" else "${it / 3600} h ${it / 60 % 60} min"
+            commandText("Last confirmation: $duration ago", "Dernière confirmation : il y a $duration")
+        }
+        binding.influxStatusTv.text = buildString {
+            append("● $text")
+            if (pending > 0) append(" · ").append(commandText("$pending pending", "$pending en attente"))
+            if (confirmation != null) append("\n").append(confirmation)
+        }
         binding.influxStatusTv.setTextColor(android.graphics.Color.parseColor(color))
         binding.influxStatusTv.contentDescription = "InfluxDB: " + binding.influxStatusTv.text.toString().removePrefix("● ") +
             if (status != null && status.failures > 0) {
