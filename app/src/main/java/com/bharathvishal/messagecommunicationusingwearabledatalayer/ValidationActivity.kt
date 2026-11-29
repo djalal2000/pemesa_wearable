@@ -252,6 +252,14 @@ class ValidationActivity : AppCompatActivity() {
         setupButtonListeners()
         setupActivityButtons()
         setupBottomNavigation()
+        binding.pullToRefresh.setColorSchemeColors(uiColor("#096B69"))
+        binding.pullToRefresh.setOnRefreshListener { refreshPage() }
+        // Provide an equivalent TalkBack action without adding a visible button.
+        androidx.core.view.ViewCompat.addAccessibilityAction(binding.watchStatusContainer,
+            commandText("Refresh connection", "Actualiser la connexion")) { _, _ ->
+            refreshPage()
+            true
+        }
         applyUiDesign()
         alignActivityButtons()
         if (WatchRegistry(this).pinned != null) markCommandUncertain()
@@ -720,10 +728,6 @@ class ValidationActivity : AppCompatActivity() {
     private fun setupBottomNavigation() {
         binding.bottomNavigationView.setOnItemSelectedListener { item ->
             when (item.itemId) {
-                R.id.action_refresh_connection -> {
-                    refreshPage()
-                    true
-                }
                 R.id.action_show_connected_devices -> {
                     lifecycleScope.launch {
                         val nodeList = withContext(Dispatchers.IO) {
@@ -1016,7 +1020,7 @@ class ValidationActivity : AppCompatActivity() {
             setBackgroundColor(uiColor("#FFFFFF"))
             // Preserve the multicolor watch vector; keep the existing tint on other icons.
             itemIconTintList = null
-            listOf(R.id.action_home, R.id.action_refresh_connection).forEach { id ->
+            listOf(R.id.action_home).forEach { id ->
                 val item = menu.findItem(id) ?: return@forEach
                 val drawable = item.icon?.mutate()
                 drawable?.setTint(uiColor("#36566B"))
@@ -1125,6 +1129,7 @@ class ValidationActivity : AppCompatActivity() {
     private fun refreshPage() {
         if (manualRefreshPending) return
         manualRefreshPending = true
+        binding.pullToRefresh.isRefreshing = true
         lifecycleScope.launch {
             try {
                 communicator.checkWearableConnection()
@@ -1138,7 +1143,7 @@ class ValidationActivity : AppCompatActivity() {
                             "Paramètres différents. Appuyez sur Save.")
                         WatchRefreshResult.UNCONFIRMED -> commandNotice("Settings not confirmed.",
                             "Paramètres non confirmés.")
-                        WatchRefreshResult.BUSY -> commandNotice("Watch busy. Retry Refresh.", "Montre occupée. Réessayez Refresh.")
+                        WatchRefreshResult.BUSY -> commandNotice("Watch busy. Pull down to retry.", "Montre occupée. Glissez vers le bas pour réessayer.")
                         WatchRefreshResult.UPDATE_REQUIRED -> commandNotice("Update both PEMESA apps.", "Mettez à jour les deux applications PEMESA.")
                         WatchRefreshResult.UNAVAILABLE -> commandNotice("Watch settings unavailable.", "Paramètres de la montre indisponibles.")
                     }
@@ -1146,7 +1151,10 @@ class ValidationActivity : AppCompatActivity() {
                     commandNotice("Watch unavailable.",
                         "Montre indisponible.")
                 }
-            } finally { manualRefreshPending = false }
+            } finally {
+                manualRefreshPending = false
+                binding.pullToRefresh.isRefreshing = false
+            }
         }
     }
 

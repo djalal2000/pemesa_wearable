@@ -99,4 +99,5 @@ dependencies {
     implementation(libs.androidx.compose.material.material.icons)
     implementation(libs.playservices.wearable)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.swiperefreshlayout)
 }

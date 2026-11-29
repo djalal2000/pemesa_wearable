@@ -16,10 +16,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -43,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private var currentLanguage by mutableStateOf(AppLanguage.ENGLISH)
     private var configurationMonitor: kotlinx.coroutines.Job? = null
     private var watchConnected by mutableStateOf(false)
+    private var manualRefreshing by mutableStateOf(false)
     private var confirmedSections by mutableStateOf<Set<ConfigSection>>(emptySet())
     private val statusRefresh = Channel<Unit>(Channel.CONFLATED)
     private val collectionStatusPrefs by lazy { getSharedPreferences("pemesa_collection_v2", MODE_PRIVATE) }
@@ -61,6 +65,12 @@ class MainActivity : ComponentActivity() {
         val watch = registry.list().firstOrNull { it.node == node }
         confirmedSections = if (watch == null) emptySet()
             else CollectionPreferences(this).confirmedSections(watch.id)
+    }
+
+    private fun requestManualRefresh() {
+        if (manualRefreshing) return
+        manualRefreshing = true
+        statusRefresh.trySend(Unit)
     }
 
     override fun onResume() {
@@ -84,6 +94,8 @@ class MainActivity : ComponentActivity() {
                 } catch (_: Exception) {
                     watchConnected = false
                     refreshSavedConfirmations()
+                } finally {
+                    manualRefreshing = false
                 }
                 withTimeoutOrNull(10000L) { statusRefresh.receive() }
             }
@@ -95,6 +107,7 @@ class MainActivity : ComponentActivity() {
         watchStatusPrefs.unregisterOnSharedPreferenceChangeListener(statusListener)
         configurationMonitor?.cancel()
         configurationMonitor = null
+        manualRefreshing = false
         super.onPause()
     }
 
@@ -155,6 +168,7 @@ class MainActivity : ComponentActivity() {
                             MainPage(
                                 language = currentLanguage,
                                 watchConnected = watchConnected, configurationConfirmed = confirmedSections.containsAll(ConfigSection.entries),
+                                isRefreshing = manualRefreshing, onRefresh = ::requestManualRefresh,
                                 onMenuItemClick = { item ->
                                     when (item) {
                                         "Exit" -> finish()
@@ -264,7 +278,8 @@ fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.E
     val formOpacity = remember { Animatable(0.82f) }
     LaunchedEffect(Unit) { formOpacity.animateTo(1f, tween(320)) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val viewportHeight = maxHeight
         Image(
             painter = painterResource(id = R.drawable.background),
             contentDescription = null,
@@ -283,78 +298,86 @@ fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.E
             )
         )
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp)
-                .zIndex(1f),
-            verticalArrangement = Arrangement.Top,
-            horizontalAlignment = Alignment.CenterHorizontally
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize().zIndex(1f)
         ) {
-            SimpleTopAppBar(onMenuItemClick, language, watchConnected, configurationConfirmed)
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            Surface(
-                modifier = Modifier.fillMaxWidth().alpha(formOpacity.value),
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 6.dp
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = viewportHeight)
+                    .padding(24.dp)
+                    .zIndex(1f),
+                verticalArrangement = Arrangement.Top,
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    OutlinedTextField(
-                        value = id,
-                        onValueChange = { id = it },
-                        label = { Text("ID") },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 16.dp)
-                    )
-
-                    DropdownField(
-                        label = tr("Select a profession"),
-                        options = professions,
-                        selectedOption = professionFull,
-                        onOptionSelected = { professionFull = it },
-                        displayOption = { tr(it) }
-                    )
-
-                    Button(
-                        onClick = {
-                            val intent = Intent(context, ValidationActivity::class.java).apply {
-                                putExtra("id", id)
-                                putExtra("profession", getAbbreviation(professionFull))
-                                putExtra("Activities", ActivityLabels.defaults(getAbbreviation(professionFull)).take(6).toTypedArray())
-                            }
-                            context.startActivity(intent)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                            .height(52.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        enabled = id.isNotBlank() && professionFull.isNotBlank()
-                    ) {
-                        Text(tr("Confirm"), fontSize = 18.sp)
-                    }
-
-                    Button(
-                        onClick = {
-                            id = ""
-                            professionFull = ""
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                            .height(52.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                SimpleTopAppBar(onMenuItemClick, language, watchConnected, configurationConfirmed)
+    
+                Spacer(modifier = Modifier.weight(1f))
+    
+                Surface(
+                    modifier = Modifier.fillMaxWidth().alpha(formOpacity.value),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 6.dp
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        OutlinedTextField(
+                            value = id,
+                            onValueChange = { id = it },
+                            label = { Text("ID") },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 16.dp)
                         )
-                    ) {
-                        Text(tr("Refresh"), fontSize = 18.sp)
+    
+                        DropdownField(
+                            label = tr("Select a profession"),
+                            options = professions,
+                            selectedOption = professionFull,
+                            onOptionSelected = { professionFull = it },
+                            displayOption = { tr(it) }
+                        )
+    
+                        Button(
+                            onClick = {
+                                val intent = Intent(context, ValidationActivity::class.java).apply {
+                                    putExtra("id", id)
+                                    putExtra("profession", getAbbreviation(professionFull))
+                                    putExtra("Activities", ActivityLabels.defaults(getAbbreviation(professionFull)).take(6).toTypedArray())
+                                }
+                                context.startActivity(intent)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .height(52.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            enabled = id.isNotBlank() && professionFull.isNotBlank()
+                        ) {
+                            Text(tr("Confirm"), fontSize = 18.sp)
+                        }
+    
+                        Button(
+                            onClick = {
+                                id = ""
+                                professionFull = ""
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .height(52.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        ) {
+                            Text(tr("Clear form"), fontSize = 18.sp)
+                        }
                     }
                 }
             }
@@ -422,7 +445,8 @@ fun DropdownField(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.ENGLISH,
-                    watchConnected: Boolean = false, configurationConfirmed: Boolean = false) {
+                    watchConnected: Boolean = false, configurationConfirmed: Boolean = false,
+              isRefreshing: Boolean = false, onRefresh: () -> Unit = {}) {
     fun tr(text: String) = AppLanguage.translate(language, text)
     var expanded by remember { mutableStateOf(false) }
 
