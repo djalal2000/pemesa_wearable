@@ -99,14 +99,6 @@ data class Data(
         append(' ').append(timestampMs)
     }
 
-    fun toLineProtocol(): String = buildString {
-        appendInertial(activityTags(), epochMillis ?: parseTimestampToMillis(timestamp))
-    }
-
-    fun toLineProtocolActivity(): String = buildString {
-        appendActivity(activityTags(), epochMillis ?: parseTimestampToMillis(timestamp))
-    }
-
     /** Serialize both activity measurements with the same tags and timestamp. */
     internal fun appendActivityBatchLines(output: StringBuilder) {
         val tags = activityTags()

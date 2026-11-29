@@ -35,8 +35,7 @@ class EnergyOptimizationTest {
         val legacy = Data(timestamp = "2025-01-02:03:04:05.123", person_id = "test", acceX = 1.25f,
             pressure = 1010f, label = "activity", sessionId = "session", watchId = "watch", sequence = 4)
         val optimized = legacy.copy(timestamp = "", epochMillis = parseTimestampToMillis(legacy.timestamp))
-        assertEquals(legacy.toLineProtocol(), optimized.toLineProtocol())
-        assertEquals(legacy.toLineProtocolActivity(), optimized.toLineProtocolActivity())
+        assertEquals(legacy.activityBatchLines(), optimized.activityBatchLines())
         assertEquals(legacy.toLineProtocolWearable(), optimized.toLineProtocolWearable())
     }
 
