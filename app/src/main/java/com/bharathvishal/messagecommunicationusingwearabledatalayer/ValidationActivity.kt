@@ -155,7 +155,7 @@ class ValidationActivity : AppCompatActivity() {
         binding.startRecordingButton.text = localized("Start Recording")
         binding.stopRecordingButton.text = localized("Stop Recording")
         binding.pauseRecordingButton.text = localized("⏸ Pause")
-        binding.toggleActivityButton.text = localized("🚫 Unlabeled activity")
+        binding.toggleActivityButton.text = localized("◯ Unlabeled Activity")
         binding.TirednessValueTextView.text = localized("Fatigue Level:") + " " + binding.TirednessSeekBar.progress
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -568,7 +568,7 @@ class ValidationActivity : AppCompatActivity() {
                 confirmedCommand("Activity: $requestedActivity") {
                     selectedActivity = requestedActivity
                     hasSelectedActivity = true
-                    updateUnlabeledButton("🛑")
+                    updateUnlabeledButton()
                     updateActivityButtonColor()
                     updateActivityStatusText()
                 }
@@ -673,7 +673,7 @@ class ValidationActivity : AppCompatActivity() {
                 }
             }
         }
-        updateUnlabeledButton("🚫")
+        updateUnlabeledButton()
     }
 
     private fun activityButtons() = listOf(
@@ -706,8 +706,12 @@ class ValidationActivity : AppCompatActivity() {
         return if (index == null) selectedActivity else activityDisplay(index)
     }
 
-    private fun updateUnlabeledButton(prefix: String) {
-        binding.toggleActivityButton.text = "$prefix ${activityDisplay(unlabeledIndex)}"
+    private fun updateUnlabeledButton() {
+        val label = activityDisplay(unlabeledIndex).let { if (it == "Unlabeled activity") "Unlabeled Activity" else it }
+        binding.toggleActivityButton.text = android.text.SpannableString("◯ $label").apply {
+            setSpan(android.text.style.ForegroundColorSpan(uiColor("#B32636")), 0, 1,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 
     private fun setActivityButtonsEnabled(enabled: Boolean) {
