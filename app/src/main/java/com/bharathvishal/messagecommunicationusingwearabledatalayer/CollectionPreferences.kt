@@ -87,10 +87,6 @@ internal class CollectionPreferences(context: Context) {
         activity.isNotBlank() && wearable.isNotBlank() && activity != wearable
     val hz: Int get() = prefs.getInt("hz", 50)
     val interval: Int get() = prefs.getInt("interval", 10)
-    val project: String get() = prefs.getString("project", "") ?: ""
-    val experiment: String get() = prefs.getString("experiment", "") ?: ""
-    val site: String get() = prefs.getString("site", "") ?: ""
-    val protocol: String get() = prefs.getString("protocol", "") ?: ""
     val vibration: Boolean get() = prefs.getBoolean("vibration", false)
     fun saveAcquisition(hz: Int, interval: Int): Boolean = synchronized(configLock) {
         validAcquisition(hz, interval) && ((this.hz == hz && this.interval == interval) ||
@@ -98,38 +94,7 @@ internal class CollectionPreferences(context: Context) {
                 .remove(ConfigSection.ACQUISITION.receiptKey).remove("confirmed_config")
                 .putString("config_version", nextVersion()).commit())
     }
-    fun saveStudy(project: String, experiment: String, site: String, protocol: String): Boolean =
-        listOf(project, experiment, site, protocol).all { it.length <= 120 && it.none(Char::isISOControl) } &&
-        prefs.edit().putString("project", project).putString("experiment", experiment)
-            .putString("site", site).putString("protocol", protocol).commit()
     fun saveVibration(value: Boolean): Boolean = prefs.edit().putBoolean("vibration", value).commit()
-    fun exportSettings(): JSONObject = JSONObject().put("version", 1)
-        .put("hz", hz).put("interval", interval).put("sensors", JSONArray(sensors.toList()))
-        .put("project", project).put("experiment", experiment).put("site", site).put("protocol", protocol)
-        .put("vibration", vibration)
-    fun importSettings(input: JSONObject): Boolean = synchronized(configLock) { runCatching {
-        require(input.getInt("version") == 1)
-        val frequency = input.getInt("hz")
-        val seconds = input.getInt("interval")
-        val array = input.getJSONArray("sensors")
-        val keys = (0 until array.length()).map { array.getString(it) }.toSet()
-        val study = listOf("project", "experiment", "site", "protocol").associateWith { input.getString(it) }
-        require(validAcquisition(frequency, seconds) && validSensorConfiguration(keys))
-        require(study.values.all { it.length <= 120 && it.none(Char::isISOControl) })
-        val sensorsChanged = keys != sensors
-        val acquisitionChanged = frequency != hz || seconds != interval
-        prefs.edit().putInt("hz", frequency).putInt("interval", seconds)
-            .putStringSet("sensors", keys).putBoolean("vibration", input.getBoolean("vibration"))
-            .apply {
-                if (sensorsChanged) remove(ConfigSection.SENSORS.receiptKey)
-                if (acquisitionChanged) remove(ConfigSection.ACQUISITION.receiptKey)
-                if (sensorsChanged || acquisitionChanged) {
-                    putString("config_version", nextVersion())
-                    remove("confirmed_config")
-                }
-                study.forEach { (key, value) -> putString(key, value) }
-            }.commit()
-    }.getOrDefault(false) }
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey("pemesa_influx_v2", null) as? SecretKey)?.let { return it }
@@ -247,14 +212,5 @@ internal class CollectionPreferences(context: Context) {
         }
         val payload = json.toString()
         ConfigSnapshot(versionLocked(), configDigest(payload), payload)
-    }
-    fun envelope(session: String): JSONObject {
-        require(validSensorSelection(sensors))
-        require(validAcquisition(hz, interval))
-        val result = JSONObject().put("session", session).put("sensors", JSONArray(sensors.toList()))
-            .put("hz", hz).put("interval", interval)
-        if (custom) result.put("server", JSONObject().put("url", url).put("org", organization)
-            .put("activity", activity).put("wearable", wearable).put("token", decrypt()))
-        return result
     }
 }
