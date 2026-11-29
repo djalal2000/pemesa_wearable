@@ -262,7 +262,8 @@ fun LanguageDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.ENGLISH,
-             watchConnected: Boolean = false, configurationConfirmed: Boolean = false) {
+             watchConnected: Boolean = false, configurationConfirmed: Boolean = false,
+             isRefreshing: Boolean = false, onRefresh: () -> Unit = {}) {
     fun tr(text: String) = AppLanguage.translate(language, text)
     var id by rememberSaveable { mutableStateOf("") }
     var professionFull by rememberSaveable { mutableStateOf("") }
@@ -444,8 +445,7 @@ fun DropdownField(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.ENGLISH,
-                    watchConnected: Boolean = false, configurationConfirmed: Boolean = false,
-              isRefreshing: Boolean = false, onRefresh: () -> Unit = {}) {
+                    watchConnected: Boolean = false, configurationConfirmed: Boolean = false) {
     fun tr(text: String) = AppLanguage.translate(language, text)
     var expanded by remember { mutableStateOf(false) }
 
