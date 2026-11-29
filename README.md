@@ -158,7 +158,7 @@ Connect the Wear OS watch to Android normally and open PEMESA on both devices. P
 
 ### Connection Interruptions
 
-The watch can continue an active recording if the phone disconnects while the watch application remains running. The last confirmed activity label is retained until a new annotation is received.
+The watch can continue an active recording if the phone disconnects while the watch application remains running. The last confirmed activity label is retained until a new annotation is received. After reconnection, the phone automatically reads the current acquisition state, active elapsed time, activity, fatigue and write status. It resumes control only if the original session, watch and participant match. A pending Stop retains priority; unknown sessions still require a verified Stop.
 
 Fatigue ratings are queued immediately when the slider is released and the watch receives a changed value, without waiting for the wearable batching timer. The same FIFO writer and retry policy apply; an existing pending write may still delay delivery.
 

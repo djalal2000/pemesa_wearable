@@ -44,7 +44,6 @@ internal object AppLanguage {
         "About" to "À propos",
         "Exit" to "Quitter",
         "Connected Watches" to "Montres connectées",
-        "No connected watch" to "Aucune montre connectée",
         "No connected watches" to "Aucune montre connectée",
         "Select a profession" to "Choisir un métier",
         "Refresh" to "Actualiser",
@@ -56,26 +55,17 @@ internal object AppLanguage {
         "Stop Recording" to "Arrêter l’enregistrement",
         "◯ Unlabeled Activity" to "◯ Activité non annotée",
         "Fatigue Level:" to "Niveau de fatigue :",
-        "Message received:" to "Message reçu :",
-        "Watch connection lost. Stopping recording." to "Connexion à la montre perdue. Arrêt de l’enregistrement.",
         "⏸ Pause" to "⏸ Pause",
         "▶ Resume" to "▶ Reprendre",
         "Recording stopped" to "Enregistrement arrêté",
         "Recording started" to "Enregistrement démarré",
-        "Watch not connected." to "Montre non connectée.",
         "Please start recording before setting the Activity." to "Démarrez l’enregistrement avant de définir l’activité.",
         "No recording in progress." to "Aucun enregistrement en cours.",
         "Recording paused" to "Enregistrement mis en pause",
         "Recording resumed" to "Enregistrement repris",
         "Start recording before choosing a Activity." to "Démarrez l’enregistrement avant de choisir une activité.",
-        "❌ Watch not connected." to "❌ Montre non connectée.",
-        "✅ Watch connected and app open." to "✅ Montre connectée et application ouverte.",
-        "⚠️ Watch connected but app closed." to "⚠️ Montre connectée mais application fermée.",
         "Current Activity:" to "Activité actuelle :",
-        "Page refreshed" to "Page actualisée",
-        "Towards healthier workplaces" to "Pour des lieux de travail plus sains",
-        "No watch connected" to "Aucune montre connectée",
-        "Failed to send message" to "Échec de l’envoi du message"
+        "Towards healthier workplaces" to "Pour des lieux de travail plus sains"
     )
 }
 

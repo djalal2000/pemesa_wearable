@@ -50,22 +50,11 @@ internal class WatchRegistry(context: Context) {
     fun select(node: String): Boolean = synchronized(lock) {
         pinned == null && list().any { it.node == node } && prefs.edit().putString("selected", node).commit()
     }
-    fun rename(node: String, name: String): Boolean = synchronized(lock) {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty() || trimmed.length > 60 || trimmed.any(Char::isISOControl)) return false
-        prefs.edit().putString("watches", encoded(list().map { if (it.node == node) it.copy(name = trimmed) else it })).commit()
-    }
     fun seen(node: String) = synchronized(lock) {
         val items = list()
         if (items.any { it.node == node }) prefs.edit().putString("watches", encoded(items.map {
             if (it.node == node) it.copy(lastSeen = System.currentTimeMillis()) else it
         })).apply()
-    }
-    fun forget(node: String): Boolean = synchronized(lock) {
-        if (pinned != null) return false
-        val editor = prefs.edit().putString("watches", encoded(list().filterNot { it.node == node }))
-        if (selected == node) editor.remove("selected")
-        editor.commit()
     }
     fun pin(node: String, session: String? = null): Boolean = synchronized(lock) {
         if (selected != node || pinned != null || (session != null && !validConfigVersion(session))) return false

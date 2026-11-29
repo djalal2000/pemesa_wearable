@@ -16,7 +16,6 @@ materialiconsVer="1.7.8"
 espressoCoreVer = "3.6.1"
 playServicesWearableVersion="19.0.0"
 androidWearableVersion="2.9.0"
-androidxWearVer="1.3.0"
 
 
 [libraries]
@@ -38,7 +37,6 @@ androidx-compose-material-material-icons = { group = "androidx.compose.material"
 playservices-wearable = { group = "com.google.android.gms", name = "play-services-wearable", version.ref = "playServicesWearableVersion" }
 google-android-wearable={group="com.google.android.wearable", name = "wearable", version.ref = "androidWearableVersion" }
 google-android-support-wearable={group="com.google.android.support", name = "wearable", version.ref = "androidWearableVersion" }
-androidx-wear={group="androidx.wear", name = "wear", version.ref = "androidxWearVer" }
 
 
 [plugins]

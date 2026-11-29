@@ -78,7 +78,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.playservices.wearable)
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.wear)
     compileOnly(libs.google.android.wearable)
     implementation(libs.google.android.support.wearable)
 }

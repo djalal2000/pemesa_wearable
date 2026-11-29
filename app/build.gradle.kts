@@ -1,15 +1,10 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.jetbrains.kotlin.android)
     alias(libs.plugins.compose.compiler)
 }
 
-// Optional local build configuration (local.properties is ignored by Git).
-val pemesaLocal = Properties().apply {
-    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
-}
+// Compiled experimental defaults.
 fun pemesaSetting(name: String): String =
     when (name) {
         "PEMESA_INFLUX_URL" -> "https://indb1.chl2.connected-health.fr"
