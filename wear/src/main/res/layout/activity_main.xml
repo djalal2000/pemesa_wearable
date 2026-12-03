@@ -1,106 +1,196 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.wear.widget.BoxInsetLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.bharathvishal.messagecommunicationusingwearabledatalayer.CollectionScreenLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?CardBGColor"
-    android:padding="9dp"
-    tools:deviceIds="wear">
+    android:background="@android:color/black">
 
-    <FrameLayout
+    <com.bharathvishal.messagecommunicationusingwearabledatalayer.CollectionClockView
+        android:id="@+id/collectionClock"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        app:layout_box="all"
-        tools:ignore="MissingPrefix">
+        android:importantForAccessibility="no" />
 
-        <RelativeLayout
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            tools:context=".activities.MainActivity">
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/watchTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textColor="@android:color/white"
+        android:ellipsize="end"
+        android:text="@string/app_name"
+        android:textStyle="bold"
+        android:maxLines="1"
+        app:autoSizeTextType="uniform"
+        app:autoSizeMinTextSize="8sp"
+        app:autoSizeMaxTextSize="14sp"
+        app:autoSizeStepGranularity="1sp" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/collectionState"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textColor="@android:color/white"
+        android:ellipsize="end"
+        android:text="@string/collection_unavailable"
+        android:letterSpacing="0.08"
+        android:maxLines="1"
+        app:autoSizeTextType="uniform"
+        app:autoSizeMinTextSize="8sp"
+        app:autoSizeMaxTextSize="12sp"
+        app:autoSizeStepGranularity="1sp" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/collectionTime"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textColor="@android:color/white"
+        android:ellipsize="end"
+        android:text="00:00:00"
+        android:fontFamily="monospace"
+        android:textStyle="bold"
+        android:maxLines="1"
+        app:autoSizeTextType="uniform"
+        app:autoSizeMinTextSize="14sp"
+        app:autoSizeMaxTextSize="30sp"
+        app:autoSizeStepGranularity="1sp" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/deviceconnectionStatusTv"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textColor="@android:color/white"
+        android:ellipsize="end"
+        android:text="@string/mobile_device_is_connected"
+        android:maxLines="2"
+        app:autoSizeTextType="uniform"
+        app:autoSizeMinTextSize="8sp"
+        app:autoSizeMaxTextSize="12sp"
+        app:autoSizeStepGranularity="1sp" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/participantInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textColor="@android:color/white"
+        android:ellipsize="end"
+        android:visibility="invisible"
+        android:maxLines="2"
+        app:autoSizeTextType="uniform"
+        app:autoSizeMinTextSize="8sp"
+        app:autoSizeMaxTextSize="12sp"
+        app:autoSizeStepGranularity="1sp" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/activityInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textColor="@android:color/white"
+        android:ellipsize="end"
+        android:visibility="invisible"
+        android:maxLines="2"
+        app:autoSizeTextType="uniform"
+        app:autoSizeMinTextSize="8sp"
+        app:autoSizeMaxTextSize="12sp"
+        app:autoSizeStepGranularity="1sp" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/heartInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textColor="@android:color/white"
+        android:ellipsize="end"
+        android:visibility="invisible"
+        android:background="@drawable/watch_metric_background"
+        android:paddingHorizontal="2dp"
+        android:maxLines="1"
+        app:autoSizeTextType="uniform"
+        app:autoSizeMinTextSize="8sp"
+        app:autoSizeMaxTextSize="12sp"
+        app:autoSizeStepGranularity="1sp" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/stepsInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textColor="@android:color/white"
+        android:ellipsize="end"
+        android:visibility="invisible"
+        android:background="@drawable/watch_metric_background"
+        android:paddingHorizontal="2dp"
+        android:maxLines="1"
+        app:autoSizeTextType="uniform"
+        app:autoSizeMinTextSize="8sp"
+        app:autoSizeMaxTextSize="12sp"
+        app:autoSizeStepGranularity="1sp" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/lightInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textColor="@android:color/white"
+        android:ellipsize="end"
+        android:visibility="invisible"
+        android:background="@drawable/watch_metric_background"
+        android:paddingHorizontal="2dp"
+        android:maxLines="1"
+        app:autoSizeTextType="uniform"
+        app:autoSizeMinTextSize="8sp"
+        app:autoSizeMaxTextSize="12sp"
+        app:autoSizeStepGranularity="1sp" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/fatigueInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textColor="@android:color/white"
+        android:ellipsize="end"
+        android:visibility="invisible"
+        android:background="@drawable/watch_metric_background"
+        android:paddingHorizontal="2dp"
+        android:maxLines="1"
+        app:autoSizeTextType="uniform"
+        app:autoSizeMinTextSize="8sp"
+        app:autoSizeMaxTextSize="12sp"
+        app:autoSizeStepGranularity="1sp" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/quitStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textColor="@android:color/white"
+        android:ellipsize="end"
+        android:visibility="invisible"
+        android:maxLines="2"
+        app:autoSizeTextType="uniform"
+        app:autoSizeMinTextSize="7sp"
+        app:autoSizeMaxTextSize="10sp"
+        app:autoSizeStepGranularity="1sp" />
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="1dp">
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_gravity="center"
-                        android:gravity="center"
-                        android:text="@string/message_log"
-                        android:textColor="?TextInfoColor"
-                        android:textSize="11sp"
-                        android:textStyle="bold"
-                        tools:ignore="SmallSp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:orientation="vertical"
-                    android:paddingTop="5dp">
-
-                    <ScrollView
-                        android:id="@+id/scrollviewTextMessageLog"
-                        android:layout_width="match_parent"
-                        android:layout_height="54dp"
-                        android:paddingBottom="4dp"
-                        android:scrollbars="vertical">
-
-                        <TextView
-                            android:id="@+id/messagelogTextView"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:paddingStart="9dp"
-                            android:paddingEnd="9dp"
-                            android:scrollbars="vertical"
-                            android:text="@string/init"
-                            android:textColor="?TextViewHeaderColor"
-                            android:textSize="12sp" />
-                    </ScrollView>
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_margin="1dp"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/deviceconnectionStatusTv"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:scrollbars="vertical"
-                        android:text="@string/mobile_device_is_connected"
-                        android:textColor="?TextViewHeaderColor"
-                        android:textSize="10sp"
-                        android:visibility="visible"
-                        tools:ignore="SmallSp" />
-                </LinearLayout>
-
-                <Button
-                    android:id="@+id/pairPhoneButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="36dp"
-                    android:minHeight="0dp"
-                    android:padding="0dp"
-                    android:text="Pair with phone"
-                    android:textAllCaps="false"
-                    android:textSize="11sp" />
-
-            </LinearLayout>
-
-        </RelativeLayout>
-
-    </FrameLayout>
-</androidx.wear.widget.BoxInsetLayout>
+    <androidx.appcompat.widget.AppCompatButton
+        android:id="@+id/quitPemesaButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:enabled="false"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:minHeight="0dp"
+        android:minWidth="0dp"
+        android:padding="0dp"
+        android:text="@string/quit_pemesa"
+        android:background="@drawable/watch_quit_background"
+        android:textColor="@color/quit_button_text"
+        android:textAllCaps="false"
+        android:textSize="12sp" />
+</com.bharathvishal.messagecommunicationusingwearabledatalayer.CollectionScreenLayout>

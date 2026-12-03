@@ -23,6 +23,22 @@ class StartStopWatchTest {
         assertNotNull(validatedCommand("Action: Stop", false))
     }
 
+    @Test fun liveStopVerificationRequiresAllAcquisitionResourcesReleased() {
+        fun stopped(flag: Boolean = true, paused: Boolean = false, timer: Boolean = false,
+                    listener: Boolean = false, thread: Boolean = false, starting: Boolean = false,
+                    inertial: Int = 0, wearable: Int = 0) =
+            acquisitionFullyStopped(flag, paused, timer, listener, thread, starting, inertial, wearable)
+        assertTrue(stopped())
+        assertFalse(stopped(flag = false))
+        assertFalse(stopped(paused = true))
+        assertFalse(stopped(timer = true))
+        assertFalse(stopped(listener = true))
+        assertFalse(stopped(thread = true))
+        assertFalse(stopped(starting = true))
+        assertFalse(stopped(inertial = 1))
+        assertFalse(stopped(wearable = 1))
+    }
+
     @Test fun stopAfterThreeSecondsDrainsPartialBatchOnlyOnce() {
         val batch = SampleBatch<Int>(500)
         repeat(150) { batch.add(it) }

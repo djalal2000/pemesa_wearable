@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -18,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -27,7 +30,9 @@ private val SettingsPistachio = Color(0xFFD6EDA5)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SettingsScreen(language: String, onBack: () -> Unit, onLanguageClick: () -> Unit, initialPage: String? = null) {
+internal fun SettingsScreen(language: String, onBack: () -> Unit, onLanguageClick: () -> Unit,
+                            initialPage: String? = null, watchConnected: Boolean = false,
+                            confirmedSections: Set<ConfigSection> = emptySet()) {
     val context = LocalContext.current
     val namePrefs = remember(context) {
         context.getSharedPreferences(PROFESSION_NAMES_PREFERENCES, Context.MODE_PRIVATE)
@@ -86,14 +91,14 @@ internal fun SettingsScreen(language: String, onBack: () -> Unit, onLanguageClic
     val title = when (code) {
         null -> tr("Settings")
         "watches" -> ui("Smartwatch management", "Gestion des montres")
-        "watch_config" -> ui("Watch configuration", "Configuration de la montre")
+        "watch_config" -> "InfluxDB"
         "server" -> "InfluxDB"
         "sensors" -> ui("Sensors", "Capteurs")
         "professions" -> ui("Professions & activities", "Métiers et activités")
         "acquisition" -> ui("Acquisition", "Acquisition")
         "alerts" -> ui("Notifications", "Notifications")
         "diagnostics" -> "Diagnostics"
-        "storage" -> ui("History & cache", "Historique et cache")
+        "storage" -> ui("History", "Historique")
         else -> name(code)
     }
 
@@ -133,17 +138,19 @@ internal fun SettingsScreen(language: String, onBack: () -> Unit, onLanguageClic
                         title = tr("Select Language"), subtitle = AppLanguage.languageName(language),
                         icon = Icons.Filled.Language, onClick = onLanguageClick
                     )
-                    SettingsRow(title = ui("Smartwatch management", "Gestion des montres"), subtitle = ui("Pair and select a research watch", "Associer et sélectionner une montre"),
-                        icon = Icons.Filled.Watch, onClick = { selectedCode = "watches" })
+                    SettingsRow(title = ui("Smartwatch management", "Gestion des montres"), subtitle = ui("Detect connected Wear OS watches", "Détecter les montres Wear OS connectées"),
+                        icon = Icons.Filled.Watch, status = watchConnected, statusLanguage = language,
+                        connectionStatus = true, onClick = { selectedCode = "watches" })
                     SectionHeading(ui("Data collection", "Collecte des données"))
                     SettingsRow(title = "InfluxDB", subtitle = ui("Server, organization, buckets and API token", "Serveur, organisation, buckets et jeton API"),
-                        icon = Icons.Filled.Storage, onClick = { selectedCode = "server" })
+                        icon = Icons.Filled.Storage, status = ConfigSection.SERVER in confirmedSections, statusLanguage = language,
+                        onClick = { selectedCode = "server" })
                     SettingsRow(title = ui("Sensors", "Capteurs"), subtitle = ui("Choose signals to collect", "Choisir les signaux à collecter"),
-                        icon = Icons.Filled.Tune, onClick = { selectedCode = "sensors" })
+                        icon = Icons.Filled.Tune, status = ConfigSection.SENSORS in confirmedSections, statusLanguage = language,
+                        onClick = { selectedCode = "sensors" })
                     SettingsRow(title = ui("Acquisition", "Acquisition"), subtitle = ui("Sampling and transmission", "Fréquence et transmission"),
-                        icon = Icons.Filled.Tune, onClick = { selectedCode = "acquisition" })
-                    SettingsRow(title = ui("Watch configuration", "Configuration de la montre"), subtitle = ui("Saved settings and watch confirmation", "Réglages enregistrés et confirmation de la montre"),
-                        icon = Icons.Filled.Watch, onClick = { selectedCode = "watch_config" })
+                        icon = Icons.Filled.Tune, status = ConfigSection.ACQUISITION in confirmedSections, statusLanguage = language,
+                        onClick = { selectedCode = "acquisition" })
                     SectionHeading(ui("Customization", "Personnalisation"))
                     SettingsRow(
                         title = ui("Professions & activities", "Métiers et activités"),
@@ -155,7 +162,7 @@ internal fun SettingsScreen(language: String, onBack: () -> Unit, onLanguageClic
                         icon = Icons.Filled.Notifications, onClick = { selectedCode = "alerts" })
                     SettingsRow(title = "Diagnostics", subtitle = ui("Test and troubleshoot", "Tester et résoudre les problèmes"),
                         icon = Icons.Filled.Build, onClick = { selectedCode = "diagnostics" })
-                    SettingsRow(title = ui("History & cache", "Historique et cache"), subtitle = ui("Clear saved suggestions or temporary files", "Effacer les suggestions ou fichiers temporaires"),
+                    SettingsRow(title = ui("History", "Historique"), subtitle = ui("Collection reports", "Bilans de collecte"),
                         icon = Icons.Filled.Storage, onClick = { selectedCode = "storage" })
                 } else if (code == "professions") {
                     SectionHeading(ui("Choose a profession", "Choisir un métier"))
@@ -173,16 +180,14 @@ internal fun SettingsScreen(language: String, onBack: () -> Unit, onLanguageClic
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else if (code == "watches") {
                     SmartwatchSettings(language)
-                } else if (code == "watch_config") {
-                    WatchConfigurationSettings(language)
-                } else if (code == "server") {
+                } else if (code == "server" || code == "watch_config") {
                     ServerSettings(language)
                 } else if (code == "sensors") {
                     SensorSettings(language)
                 } else if (code == "storage") {
-                    StorageSettings(language)
+                    SessionHistoryPanel(language)
                 } else if (code == "diagnostics") {
-                    DiagnosticsSettings(language, onNavigate = { selectedCode = it })
+                    DiagnosticsSettings(language)
                 } else if (code in setOf("acquisition", "alerts")) {
                     AdvancedSettings(requireNotNull(code), language)
                 } else {
@@ -318,7 +323,9 @@ private fun SectionHeading(text: String) {
 @Composable
 private fun SettingsRow(
     title: String, subtitle: String, code: String? = null, icon: ImageVector? = null,
-    trailing: ImageVector = Icons.Filled.ChevronRight, onClick: () -> Unit
+    trailing: ImageVector = Icons.Filled.ChevronRight, status: Boolean? = null,
+    statusLanguage: String = AppLanguage.ENGLISH, connectionStatus: Boolean = false,
+    onClick: () -> Unit
 ) {
     Surface(color = Color.White, shape = RoundedCornerShape(18.dp), shadowElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()) {
@@ -337,7 +344,25 @@ private fun SettingsRow(
                 Text(title, color = SettingsInk, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                 Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
+            if (status != null) SetupStatusDot(status, statusLanguage, connection = connectionStatus)
             Icon(trailing, contentDescription = null, tint = SettingsInk)
         }
     }
+}
+
+/** Non-interactive status marker; its parent row or menu remains the click target. */
+@Composable
+internal fun SetupStatusDot(ready: Boolean, language: String, modifier: Modifier = Modifier,
+                            connection: Boolean = false) {
+    val french = language == AppLanguage.FRENCH
+    val description = if (connection) {
+        if (ready) { if (french) "Montre connectée" else "Watch connected" }
+        else { if (french) "Aucune montre disponible" else "No watch available" }
+    } else {
+        if (ready) { if (french) "Configuration confirmée" else "Configuration confirmed" }
+        else { if (french) "Configuration à confirmer" else "Configuration not confirmed" }
+    }
+    Box(modifier.size(12.dp)
+        .background(if (ready) Color(0xFF287A42) else Color(0xFFC66A16), CircleShape)
+        .semantics { contentDescription = description })
 }

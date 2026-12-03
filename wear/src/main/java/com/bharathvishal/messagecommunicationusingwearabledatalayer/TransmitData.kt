@@ -14,7 +14,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import java.util.concurrent.TimeUnit
 
@@ -55,21 +54,25 @@ class TransmissionService(private val debugLogs: Boolean = false, private val on
             .create(InfluxService::class.java)
     }
 
-    /** No points are inserted by the empty-body write probe. */
+    /** Before Start, check both buckets again without inserting measurement points. */
     suspend fun prepare(server: JSONObject?): Boolean {
         if (pendingCount() != 0L) return false
         val target = destinationFrom(server) ?: return false
         return try {
-            val probe = service(target, probeClient)
-            for (bucket in listOf(target.activity, target.wearable)) {
-                val response = probe.sendLineProtocol(target.organization, bucket, "ms", "".toRequestBody("text/plain".toMediaType()))
-                val ok = response.isSuccessful
-                response.body()?.close()
-                response.errorBody()?.close()
-                if (!ok) return false
-            }
+            val probe = diagnose(server)
+            if (influxProbeStatus(probe.optInt("activity"), probe.optInt("wearable"), probe.optString("error")) != "OK") return false
             if (pendingCount() != 0L) return false
-            connection = Connection(target, service(target, client))
+            val next = Connection(target, service(target, client))
+            synchronized(writeLock) {
+                if (connection?.destination != target) {
+                    for (stats in listOf(activityWrites, wearableWrites)) {
+                        stats.last = "NONE"
+                        stats.retrying = false
+                        stats.lastAcceptedAt = null
+                    }
+                }
+                connection = next
+            }
             true
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { false }
@@ -101,7 +104,16 @@ class TransmissionService(private val debugLogs: Boolean = false, private val on
         var pending = 0L
         var failures = 0L
         var pendingRecords = 0L
+        var acceptedRecords = 0L
+        var unconfirmedRecords = 0L
         var last = "NONE"
+        var retrying = false
+        var lastAcceptedAt: Long? = null
+        fun displayState(): String = when {
+            last == "ERROR" -> "ERROR"
+            retrying -> "RETRYING"
+            else -> last
+        }
     }
 
     private val writeLock = Any()
@@ -162,9 +174,9 @@ class TransmissionService(private val debugLogs: Boolean = false, private val on
             if ((stats === wearableWrites && stats.pendingRecords + records > maxWearableRecords) ||
                 queue.trySend(data).isFailure) {
                 stats.failures++
-                val changed = stats.last != "ERROR"
+                stats.unconfirmedRecords += records
                 stats.last = "ERROR"
-                if (changed) publishStatusLocked()
+                publishStatusLocked()
                 HealthJournal.add(HealthCode.QUEUE_FULL, data.size.toLong())
                 Log.e(logTag, "Write queue full or closed; submission not accepted.")
             } else {
@@ -178,23 +190,34 @@ class TransmissionService(private val debugLogs: Boolean = false, private val on
         synchronized(writeLock) {
             stats.pending -= submissions.toLong()
             stats.pendingRecords -= records
+            if (accepted == true) stats.acceptedRecords += records
+            else stats.unconfirmedRecords += records
+            val previous = stats.displayState()
+            val wasRetrying = stats.retrying
+            stats.retrying = false
             if (accepted != null) {
-                if (accepted && stats.last == "ERROR") HealthJournal.add(HealthCode.WRITE_RECOVERED)
-                val previous = stats.last
+                if (accepted && (stats.last == "ERROR" || wasRetrying)) HealthJournal.add(HealthCode.WRITE_RECOVERED)
                 stats.last = if (accepted) "OK" else "ERROR"
-                if (!accepted) stats.failures += submissions.toLong()
-                if (previous != stats.last) publishStatusLocked()
+                if (accepted) stats.lastAcceptedAt = android.os.SystemClock.elapsedRealtime()
+                else stats.failures += submissions.toLong()
             }
+            if (previous != stats.displayState() || accepted == false) publishStatusLocked()
         }
     }
 
-    private fun statusLocked(): JSONObject = JSONObject()
-        .put("activity", activityWrites.last)
-        .put("wearable", wearableWrites.last)
-        .put("pending", activityWrites.pending + wearableWrites.pending)
-        .put("failures", activityWrites.failures + wearableWrites.failures)
-        .put("pendingWearableRecords", wearableWrites.pendingRecords)
-        .put("stream", statusStream).put("revision", ++statusSequence)
+    private fun statusLocked(): JSONObject {
+        val lastAccepted = listOfNotNull(activityWrites.lastAcceptedAt, wearableWrites.lastAcceptedAt).maxOrNull()
+        return JSONObject()
+            .put("activity", activityWrites.displayState())
+            .put("wearable", wearableWrites.displayState())
+            .put("pending", activityWrites.pending + wearableWrites.pending)
+            .put("failures", activityWrites.failures + wearableWrites.failures)
+            .put("pendingWearableRecords", wearableWrites.pendingRecords)
+            .put("lastAcceptedAgeMs", lastAccepted?.let {
+                (android.os.SystemClock.elapsedRealtime() - it).coerceAtLeast(0L)
+            } ?: -1L)
+            .put("stream", statusStream).put("revision", ++statusSequence)
+    }
 
     // Only transitions trigger a spontaneous message. Periodic polling remains a fallback.
     private fun publishStatusLocked() {
@@ -202,6 +225,26 @@ class TransmissionService(private val debugLogs: Boolean = false, private val on
     }
 
     fun writeStatus(): JSONObject = synchronized(writeLock) { statusLocked() }
+
+    /** Called only before a new acquisition, after all previous writes finish. */
+    internal fun resetSessionCounts() = synchronized(writeLock) {
+        check(activityWrites.pending + wearableWrites.pending == 0L)
+        for (stats in listOf(activityWrites, wearableWrites)) {
+            stats.acceptedRecords = 0L
+            stats.unconfirmedRecords = 0L
+        }
+    }
+
+    internal fun sessionCounts(): JSONObject = synchronized(writeLock) {
+        JSONObject()
+            .put("activityAccepted", activityWrites.acceptedRecords)
+            .put("activityUnconfirmed", activityWrites.unconfirmedRecords)
+            .put("activityPending", activityWrites.pendingRecords)
+            .put("wearableAccepted", wearableWrites.acceptedRecords)
+            .put("wearableUnconfirmed", wearableWrites.unconfirmedRecords)
+            .put("wearablePending", wearableWrites.pendingRecords)
+            .put("pendingBatches", activityWrites.pending + wearableWrites.pending)
+    }
 
 
     /** Add optional study metadata through the same bounded activity queue, never on the UI thread. */
@@ -256,8 +299,8 @@ class TransmissionService(private val debugLogs: Boolean = false, private val on
             fun remaining(): Long = deadline - android.os.SystemClock.elapsedRealtime()
             fun markRetry(code: Long? = null) {
                 synchronized(writeLock) {
-                    if (stats.last != "ERROR") {
-                        stats.last = "ERROR"
+                    if (!stats.retrying) {
+                        stats.retrying = true
                         publishStatusLocked()
                     }
                 }
@@ -274,7 +317,7 @@ class TransmissionService(private val debugLogs: Boolean = false, private val on
                         return
                     }
                     val code = response.code()
-                    val successful = response.isSuccessful
+                    val successful = influxWriteAccepted(code)
                     val retryHeader = response.headers()["Retry-After"]
                     response.body()?.close()
                     response.errorBody()?.close()

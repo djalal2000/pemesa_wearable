@@ -2,7 +2,6 @@ package com.bharathvishal.messagecommunicationusingwearabledatalayer
 
 import android.content.Context
 import android.util.Log
-import android.widget.Toast
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.*
 import kotlinx.coroutines.CancellationException
@@ -20,12 +19,12 @@ internal data class InfluxWriteStatus(
     val activity: String,
     val wearable: String,
     val pending: Long,
-    val failures: Long
+    val failures: Long,
+    val lastAcceptedAgeMs: Long = -1L
 )
 
 class WearableCommunicator(
     private val context: Context,
-    private val onMessageReceivedCallback: (String) -> Unit,
     private val onWearableConnected: (Boolean, Boolean) -> Unit
 ) : MessageClient.OnMessageReceivedListener {
 
@@ -38,7 +37,6 @@ class WearableCommunicator(
     private val connectionTimeoutMs = 7000L
 
     private val APP_OPEN_WEARABLE_PAYLOAD_PATH = "/APP_OPEN_WEARABLE_PAYLOAD"
-    private val MESSAGE_ITEM_RECEIVED_PATH = "/message-item-received"
     // PEMESA_WATCH_BATTERY_V1
     private val WATCH_BATTERY_PATH = "/pemesa/watch-battery"
     var onWatchBatteryLevel: ((Int?) -> Unit)? = null
@@ -66,7 +64,8 @@ class WearableCommunicator(
             if (solicited && reply.optString("id") != influxRequestId) return
             val status = InfluxWriteStatus(
                 reply.getString("activity"), reply.getString("wearable"),
-                reply.getLong("pending"), reply.getLong("failures")
+                reply.getLong("pending"), reply.getLong("failures"),
+                reply.optLong("lastAcceptedAgeMs", -1L)
             )
             if (validInfluxStatus(status) && influxOrder.accept(event.sourceNodeId,
                     reply.optString("stream"), reply.optLong("revision", -1L), solicited)) {
@@ -126,7 +125,7 @@ class WearableCommunicator(
                 pendingConnectionAck = response
                 Wearable.getMessageClient(context)
                     .sendMessage(node.id, APP_OPEN_WEARABLE_PAYLOAD_PATH,
-                        wearableAppCheckPayload.toByteArray(StandardCharsets.UTF_8))
+                        "$wearableAppCheckPayload:${AppLanguage.wireLanguage(context)}".toByteArray(StandardCharsets.UTF_8))
                     .addOnFailureListener { error -> response.completeExceptionally(error) }
 
                 val appOpen = withTimeoutOrNull(connectionTimeoutMs) {
@@ -161,15 +160,37 @@ class WearableCommunicator(
     private val commandAckPath = "/pemesa/command-ack-v1"
     private data class PendingCommand(
         val nodeId: String,
-        val result: kotlinx.coroutines.CompletableDeferred<String>
+        val result: kotlinx.coroutines.CompletableDeferred<String>,
+        val reportExpected: Boolean
     )
+
+    internal var verifiedStopReport: org.json.JSONObject? = null
+        private set
     private val pendingCommands = java.util.concurrent.ConcurrentHashMap<String, PendingCommand>()
 
     /** Wait for execution on the watch, not merely successful transport submission. */
     suspend fun sendConfirmedCommand(message: String, configuration: org.json.JSONObject? = null): String {
+        verifiedStopReport = null
         val node = lastNodeId?.takeIf { it == registry.target } ?: return "NO_CONNECTION"
+        val result = exchangeCommand(node, message, configuration)
+        if (message != "Action: Stop" && message != "Action: Refresh") return result
+        if (result != "OK" && !(message == "Action: Stop" && result == "UNKNOWN")) return result
+
+        // Do not trust a transport ACK alone. Request the live acquisition state from
+        // the same selected watch using a new correlated request ID.
+        repeat(2) { attempt ->
+            if (registry.target != node || lastNodeId != node) return "UNKNOWN"
+            val verified = exchangeCommand(node, "Action: StopStatus", null)
+            if (verified == "OK" && registry.target == node && lastNodeId == node) return "OK"
+            if (verified == "REJECTED") return "UNKNOWN"
+            if (attempt == 0) kotlinx.coroutines.delay(250L)
+        }
+        return "UNKNOWN"
+    }
+
+    private suspend fun exchangeCommand(node: String, message: String, configuration: org.json.JSONObject?): String {
         val id = java.util.UUID.randomUUID().toString()
-        val pending = PendingCommand(node, kotlinx.coroutines.CompletableDeferred())
+        val pending = PendingCommand(node, kotlinx.coroutines.CompletableDeferred(), message == "Action: StopStatus")
         pendingCommands[id] = pending
         try {
             val envelope = org.json.JSONObject().put("id", id).put("payload", message)
@@ -197,34 +218,60 @@ class WearableCommunicator(
             val ack = org.json.JSONObject(message)
             val pending = pendingCommands[ack.getString("id")] ?: return
             val result = ack.getString("result")
-            if (validCommandAck(pending.nodeId, event.sourceNodeId, result)) pending.result.complete(result)
+            if (validCommandAck(pending.nodeId, event.sourceNodeId, result)) {
+                if (pending.reportExpected && result == "OK") verifiedStopReport = ack.optJSONObject("report")
+                pending.result.complete(result)
+            }
         } catch (error: Exception) {
             HealthJournal.add(HealthCode.INTERNAL_ERROR)
             Log.w("WearableComm", "Invalid command acknowledgement", error)
         }
     }
 
-    fun sendMessage(message: String) {
-        val nodeId = lastNodeId?.takeIf { it == registry.target }
-        if (nodeId == null) {
-            Log.w("WearableSend", "❌ Aucun noeud disponible pour l'envoi : $message")
-            Toast.makeText(context, context.localized("No watch connected"), Toast.LENGTH_SHORT).show()
-            return
+    private data class PendingRecovery(val node: String, val id: String,
+        val answer: CompletableDeferred<org.json.JSONObject?>)
+    @Volatile private var pendingRecovery: PendingRecovery? = null
+
+    /** The read-only query uses a fresh request ID and the pinned watch only. */
+    internal suspend fun readCollectionState(session: String): org.json.JSONObject? {
+        val registration = listenerRegistration ?: return null
+        val node = lastNodeId?.takeIf { it == registry.pinned } ?: return null
+        if (!validConfigVersion(session) || registry.pinnedSession != session || pendingRecovery != null) return null
+        val pending = PendingRecovery(node, java.util.UUID.randomUUID().toString(), CompletableDeferred())
+        pendingRecovery = pending
+        try {
+            val request = org.json.JSONObject().put("id", pending.id).put("session", session)
+            Wearable.getMessageClient(context).sendMessage(node, COLLECTION_STATE_PATH,
+                request.toString().toByteArray(StandardCharsets.UTF_8))
+                .addOnFailureListener { pending.answer.complete(null) }
+            val reply = withTimeoutOrNull(5000L) { pending.answer.await() }
+            return reply?.takeIf { listenerRegistration === registration && lastNodeId == node &&
+                registry.pinned == node && registry.pinnedSession == session }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { return null }
+        finally {
+            if (pendingRecovery === pending) pendingRecovery = null
+            pending.answer.cancel()
         }
+    }
 
-        val payload = message.toByteArray()
-        Log.d("WearableSend", "📤 Envoi du message : $message à $nodeId")
+    private fun receiveCollectionState(event: MessageEvent, message: String) {
+        val pending = pendingRecovery ?: return
+        if (listenerRegistration == null || pending.node != event.sourceNodeId ||
+            pending.node != lastNodeId || pending.node != registry.pinned) return
+        val response = runCatching { org.json.JSONObject(message) }.getOrNull() ?: return
+        if (response.optString("id") == pending.id) pending.answer.complete(response)
+    }
 
-        Wearable.getMessageClient(context)
-            .sendMessage(nodeId, MESSAGE_ITEM_RECEIVED_PATH, payload)
-            .addOnCompleteListener {
-                if (it.isSuccessful) {
-                    Log.d("WearableSend", "✅ Message envoyé avec succès à $nodeId : $message")
-                } else {
-                    Log.e("WearableSend", "❌ Échec de l'envoi du message à $nodeId : $message", it.exception)
-                    Toast.makeText(context, context.localized("Failed to send message"), Toast.LENGTH_SHORT).show()
-                }
-            }
+    internal fun acceptRecoveredInflux(node: String, reply: org.json.JSONObject?) {
+        if (reply == null || node != registry.target || node != lastNodeId || listenerRegistration == null) return
+        val status = runCatching {
+            InfluxWriteStatus(reply.getString("activity"), reply.getString("wearable"),
+                reply.getLong("pending"), reply.getLong("failures"),
+                reply.optLong("lastAcceptedAgeMs", -1L))
+        }.getOrNull() ?: return
+        if (validInfluxStatus(status) && influxOrder.accept(node, reply.optString("stream"),
+                reply.optLong("revision", -1L), true)) onInfluxStatus?.invoke(status)
     }
 
     fun registerListeners() {
@@ -240,6 +287,7 @@ class WearableCommunicator(
         influxRequestId = null
         influxOrder.clear()
         pendingConnectionAck?.cancel()
+        pendingRecovery?.answer?.complete(null)
         Wearable.getMessageClient(context).removeListener(this)
         Log.d("WearableListener", "📴 Listener supprimé pour les messages")
     }
@@ -263,9 +311,7 @@ class WearableCommunicator(
             }
             influxStatusPath, influxEventPath -> receiveInfluxStatus(event, message)
             commandAckPath -> receiveCommandAck(event, message)
-            MESSAGE_ITEM_RECEIVED_PATH -> {
-                if (event.sourceNodeId == lastNodeId && event.sourceNodeId == registry.target) onMessageReceivedCallback(message)
-            }
+            COLLECTION_STATE_PATH -> receiveCollectionState(event, message)
             else -> {
                 Log.w("WearableReceive", "⚠️ Message reçu avec un chemin inconnu : ${event.path}")
             }

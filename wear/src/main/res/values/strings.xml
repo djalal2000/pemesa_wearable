@@ -1,7 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PEMESA</string>
-    <string name="message_log">Message log</string>
-    <string name="init">...</string>
     <string name="mobile_device_is_connected">Waiting for mobile connection</string>
+    <string name="quit_pemesa">Quit</string>
+    <string name="quit_pending">Sending remaining data. Please do not quit.</string>
+    <string name="quit_control">A command is still in progress.</string>
+    <string name="quit_verify">Confirm Stop from the phone first.</string>
+    <string name="collection_ready">Ready</string>
+    <string name="collection_starting">Starting…</string>
+    <string name="collection_running">Recording</string>
+    <string name="collection_paused">Paused</string>
+    <string name="collection_stopped">Stopped</string>
+    <string name="collection_unavailable">Status unavailable</string>
+    <string name="phone_connected">Phone connected</string>
+    <string name="phone_disconnected">Phone disconnected</string>
+    <string name="watch_steps_value">%1$s steps</string>
+    <string name="watch_fatigue_value">Fatigue: %1$s/5</string>
+    <string name="watch_permissions_required">Sensor permission required</string>
+    <string name="notice_preparing">Preparing collection</string>
+    <string name="notice_paused">Collection paused</string>
+    <string name="notice_running">Collection in progress</string>
+    <string name="notice_sending">Sending remaining data to InfluxDB</string>
+    <string name="notice_ready">Ready for collection</string>
+    <string name="notice_service_unavailable">PEMESA service unavailable</string>
+    <string name="notice_thermal_critical">PEMESA: critical thermal state. Stop safely and let the watch cool.</string>
+    <string name="notice_thermal_high">PEMESA: watch overheating. Let it cool.</string>
 </resources>

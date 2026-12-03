@@ -30,7 +30,5 @@
 
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:statusBarColor">?colorSurface</item>
-
-        <item name="ViewLayoutColor">?colorBackgroundFloating</item>
     </style>
 </resources>

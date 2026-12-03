@@ -25,6 +25,16 @@ class InfluxConnectionAlertTest {
         assertEquals(InfluxAlert.RECOVERED, tracker.update(status("OK", "NONE")))
     }
 
+    @Test fun retryIsDistinctFromDefinitiveFailureAndRecovery() {
+        val tracker = InfluxAlertTracker()
+        assertEquals(InfluxAlert.RETRYING, tracker.update(status("RETRYING", "OK")))
+        assertEquals(InfluxAlert.NONE, tracker.update(status("RETRYING", "OK")))
+        assertEquals(InfluxAlert.NONE, tracker.update(null))
+        assertEquals(InfluxAlert.LOST, tracker.update(status("ERROR", "RETRYING", 1)))
+        assertEquals(InfluxAlert.RETRYING, tracker.update(status("OK", "RETRYING", 1)))
+        assertEquals(InfluxAlert.RECOVERED, tracker.update(status("OK", "OK", 1)))
+    }
+
     @Test fun pushAndPollCannotOverwriteNewerStatus() {
         val order = InfluxStatusOrder()
         val stream = "00000000-0000-4000-8000-000000000001"

@@ -2,8 +2,8 @@ package com.bharathvishal.messagecommunicationusingwearabledatalayer
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Bundle
-import android.util.Log
 import android.widget.Toast
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -16,10 +16,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -33,33 +36,78 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.lifecycleScope
-import com.google.android.gms.tasks.Tasks
-import com.google.android.gms.wearable.Wearable
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
     private var currentLanguage by mutableStateOf(AppLanguage.ENGLISH)
     private var configurationMonitor: kotlinx.coroutines.Job? = null
+    private var watchConnected by mutableStateOf(false)
+    private var manualRefreshing by mutableStateOf(false)
+    private var confirmedSections by mutableStateOf<Set<ConfigSection>>(emptySet())
+    private val statusRefresh = Channel<Unit>(Channel.CONFLATED)
+    private val collectionStatusPrefs by lazy { getSharedPreferences("pemesa_collection_v2", MODE_PRIVATE) }
+    private val watchStatusPrefs by lazy { getSharedPreferences("pemesa_watches_v1", MODE_PRIVATE) }
+    private val statusListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key in setOf("config_version", "confirmed_config", "selected", "pinned", "watches") || ConfigSection.entries.any { it.receiptKey == key }) {
+            // Read saved receipts independently of the current transport connection.
+            refreshSavedConfirmations()
+            if (key != "watches") statusRefresh.trySend(Unit)
+        }
+    }
+
+    private fun refreshSavedConfirmations() {
+        val registry = WatchRegistry(this)
+        val node = registry.target
+        val watch = registry.list().firstOrNull { it.node == node }
+        confirmedSections = if (watch == null) emptySet()
+            else CollectionPreferences(this).confirmedSections(watch.id)
+    }
+
+    private fun requestManualRefresh() {
+        if (manualRefreshing) return
+        manualRefreshing = true
+        statusRefresh.trySend(Unit)
+    }
 
     override fun onResume() {
         super.onResume()
         configurationMonitor?.cancel()
+        watchConnected = false
+        refreshSavedConfirmations()
+        collectionStatusPrefs.registerOnSharedPreferenceChangeListener(statusListener)
+        watchStatusPrefs.registerOnSharedPreferenceChangeListener(statusListener)
         configurationMonitor = lifecycleScope.launch {
+            val context = this@MainActivity
             while (true) {
-                // Transfer configuration only when revisions differ.
-                if (WatchRegistry(this@MainActivity).pinned == null)
-                    ConfigurationSync.synchronize(this@MainActivity)
-                kotlinx.coroutines.delay(15000L)
+                try {
+                    val found = discoverWatches(context) { connected ->
+                        watchConnected = connected
+                    }
+                    watchConnected = found.isNotEmpty()
+                    refreshSavedConfirmations()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    watchConnected = false
+                    refreshSavedConfirmations()
+                } finally {
+                    manualRefreshing = false
+                }
+                withTimeoutOrNull(10000L) { statusRefresh.receive() }
             }
         }
     }
 
     override fun onPause() {
+        collectionStatusPrefs.unregisterOnSharedPreferenceChangeListener(statusListener)
+        watchStatusPrefs.unregisterOnSharedPreferenceChangeListener(statusListener)
         configurationMonitor?.cancel()
         configurationMonitor = null
+        manualRefreshing = false
         super.onPause()
     }
 
@@ -90,8 +138,8 @@ class MainActivity : ComponentActivity() {
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     var showLangDialog by remember { mutableStateOf(false) }
-                    var showSettings by rememberSaveable { mutableStateOf(!CollectionPreferences(this).serverConfigured) }
-                    var settingsPage by rememberSaveable { mutableStateOf<String?>(if (CollectionPreferences(this).serverConfigured) null else "server") }
+                    var showSettings by rememberSaveable { mutableStateOf(false) }
+                    var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
                     val homeState = rememberSaveableStateHolder()
 
                     if (showLangDialog) {
@@ -101,6 +149,7 @@ class MainActivity : ComponentActivity() {
                             onLanguageSelected = { lang ->
                                 AppLanguage.set(this, lang)
                                 currentLanguage = lang
+                                statusRefresh.trySend(Unit)
                                 Toast.makeText(this, tr("Selected language:") + " " + AppLanguage.languageName(lang), Toast.LENGTH_SHORT).show()
                                 showLangDialog = false
                             }
@@ -111,12 +160,15 @@ class MainActivity : ComponentActivity() {
                         SettingsScreen(
                             language = currentLanguage,
                             onBack = { showSettings = false },
-                            onLanguageClick = { showLangDialog = true }, initialPage = settingsPage
+                            onLanguageClick = { showLangDialog = true }, initialPage = settingsPage,
+                            watchConnected = watchConnected, confirmedSections = confirmedSections
                         )
                     } else {
                         homeState.SaveableStateProvider("home") {
                             MainPage(
                                 language = currentLanguage,
+                                watchConnected = watchConnected, configurationConfirmed = confirmedSections.containsAll(ConfigSection.entries),
+                                isRefreshing = manualRefreshing, onRefresh = ::requestManualRefresh,
                                 onMenuItemClick = { item ->
                                     when (item) {
                                         "Exit" -> finish()
@@ -158,33 +210,6 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-
-    private fun showConnectedSmartwatches() {
-        lifecycleScope.launch {
-            val nodeList = withContext(Dispatchers.IO) {
-                try {
-                    Tasks.await(Wearable.getNodeClient(this@MainActivity).connectedNodes)
-                } catch (e: Exception) {
-                    Log.e("Wearable", "Error retrieving connected watches", e)
-                    null
-                }
-            }
-
-            if (nodeList != null && nodeList.isNotEmpty()) {
-                val deviceNames = nodeList.joinToString("\n") { "• ${it.displayName} (${it.id})" }
-
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle(tr("Connected Watches"))
-                    .setIcon(R.drawable.ic_pemesa_round_watch)
-                    .setMessage(deviceNames)
-                    .setPositiveButton("OK", null)
-                    .create()
-                    .show()
-            } else {
-                Toast.makeText(this@MainActivity, tr("No connected watch"), Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -236,7 +261,9 @@ fun LanguageDialog(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.ENGLISH) {
+fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.ENGLISH,
+             watchConnected: Boolean = false, configurationConfirmed: Boolean = false,
+             isRefreshing: Boolean = false, onRefresh: () -> Unit = {}) {
     fun tr(text: String) = AppLanguage.translate(language, text)
     var id by rememberSaveable { mutableStateOf("") }
     var professionFull by rememberSaveable { mutableStateOf("") }
@@ -252,7 +279,8 @@ fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.E
     val formOpacity = remember { Animatable(0.82f) }
     LaunchedEffect(Unit) { formOpacity.animateTo(1f, tween(320)) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val viewportHeight = maxHeight
         Image(
             painter = painterResource(id = R.drawable.background),
             contentDescription = null,
@@ -271,78 +299,85 @@ fun MainPage(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.E
             )
         )
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp)
-                .zIndex(1f),
-            verticalArrangement = Arrangement.Top,
-            horizontalAlignment = Alignment.CenterHorizontally
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize().zIndex(1f)
         ) {
-            SimpleTopAppBar(onMenuItemClick, language)
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            Surface(
-                modifier = Modifier.fillMaxWidth().alpha(formOpacity.value),
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 6.dp
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = viewportHeight)
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.Top,
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    OutlinedTextField(
-                        value = id,
-                        onValueChange = { id = it },
-                        label = { Text("ID") },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 16.dp)
-                    )
+                SimpleTopAppBar(onMenuItemClick, language, watchConnected, configurationConfirmed)
 
-                    DropdownField(
-                        label = tr("Select a profession"),
-                        options = professions,
-                        selectedOption = professionFull,
-                        onOptionSelected = { professionFull = it },
-                        displayOption = { tr(it) }
-                    )
+                Spacer(modifier = Modifier.weight(1f))
 
-                    Button(
-                        onClick = {
-                            val intent = Intent(context, ValidationActivity::class.java).apply {
-                                putExtra("id", id)
-                                putExtra("profession", getAbbreviation(professionFull))
-                                putExtra("Activities", ActivityLabels.defaults(getAbbreviation(professionFull)).take(6).toTypedArray())
-                            }
-                            context.startActivity(intent)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                            .height(52.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        enabled = id.isNotBlank() && professionFull.isNotBlank()
-                    ) {
-                        Text(tr("Confirm"), fontSize = 18.sp)
-                    }
-
-                    Button(
-                        onClick = {
-                            id = ""
-                            professionFull = ""
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                            .height(52.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                Surface(
+                    modifier = Modifier.fillMaxWidth().alpha(formOpacity.value),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 6.dp
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        OutlinedTextField(
+                            value = id,
+                            onValueChange = { id = it },
+                            label = { Text("ID") },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 16.dp)
                         )
-                    ) {
-                        Text(tr("Refresh"), fontSize = 18.sp)
+
+                        DropdownField(
+                            label = tr("Select a profession"),
+                            options = professions,
+                            selectedOption = professionFull,
+                            onOptionSelected = { professionFull = it },
+                            displayOption = { tr(it) }
+                        )
+
+                        Button(
+                            onClick = {
+                                val intent = Intent(context, ValidationActivity::class.java).apply {
+                                    putExtra("id", id)
+                                    putExtra("profession", getAbbreviation(professionFull))
+                                    putExtra("Activities", ActivityLabels.defaults(getAbbreviation(professionFull)).take(6).toTypedArray())
+                                }
+                                context.startActivity(intent)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .height(52.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            enabled = id.isNotBlank() && professionFull.isNotBlank()
+                        ) {
+                            Text(tr("Confirm"), fontSize = 18.sp)
+                        }
+
+                        Button(
+                            onClick = {
+                                id = ""
+                                professionFull = ""
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .height(52.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        ) {
+                            Text(tr("Clear"), fontSize = 18.sp)
+                        }
                     }
                 }
             }
@@ -409,7 +444,8 @@ fun DropdownField(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.ENGLISH) {
+fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLanguage.ENGLISH,
+                    watchConnected: Boolean = false, configurationConfirmed: Boolean = false) {
     fun tr(text: String) = AppLanguage.translate(language, text)
     var expanded by remember { mutableStateOf(false) }
 
@@ -421,11 +457,15 @@ fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLan
                     onClick = { expanded = true },
                     modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(
-                        Icons.Filled.Menu,
-                        contentDescription = "Menu",
-                        modifier = Modifier.size(32.dp)
-                    )
+                    Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Filled.Menu,
+                            contentDescription = "Menu",
+                            modifier = Modifier.size(32.dp)
+                        )
+                        SetupStatusDot(configurationConfirmed, language,
+                            modifier = Modifier.align(Alignment.TopEnd))
+                    }
                 }
 
                 DropdownMenu(
@@ -442,7 +482,8 @@ fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLan
                         leadingIcon = {
                             Icon(painter = painterResource(R.drawable.ic_pemesa_round_watch), contentDescription = tr("Smartwatch"),
                                 modifier = Modifier.size(24.dp), tint = Color.Unspecified)
-                        }
+                        },
+                        trailingIcon = { SetupStatusDot(watchConnected, language, connection = true) }
                     )
                     DropdownMenuItem(
                         text = { Text(tr("Settings")) },
@@ -452,7 +493,8 @@ fun SimpleTopAppBar(onMenuItemClick: (String) -> Unit, language: String = AppLan
                         },
                         leadingIcon = {
                             Icon(Icons.Filled.Settings, contentDescription = tr("Settings"))
-                        }
+                        },
+                        trailingIcon = { SetupStatusDot(configurationConfirmed, language) }
                     )
                     DropdownMenuItem(
                         text = { Text(tr("About")) },

@@ -8,6 +8,7 @@ import android.view.WindowManager
 import android.widget.SeekBar
 import android.widget.Button
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -24,6 +25,8 @@ class ValidationActivity : AppCompatActivity() {
     private lateinit var binding: ActivityValidationBinding
     private lateinit var communicator: WearableCommunicator
     private var connectionMonitorJob: kotlinx.coroutines.Job? = null
+    private var recoveryJob: kotlinx.coroutines.Job? = null
+    private var recoveryRequiresStop = false
     // PEMESA_WATCH_BATTERY_V1
     private val batteryUiHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val batteryExpiry = Runnable { showWatchBattery(null) }
@@ -42,16 +45,20 @@ class ValidationActivity : AppCompatActivity() {
         if (status != null) {
             if (status.failures > lastAlertFailures) {
                 HealthJournal.add(HealthCode.FAILURES_REPORTED, status.failures)
-                if (isRecording && alert != InfluxAlert.LOST) optionalHapticAlert()
+                if (isRecording && alert != InfluxAlert.LOST && alert != InfluxAlert.RETRYING) optionalHapticAlert()
             }
             lastAlertFailures = status.failures
         }
         if (isRecording || commandUncertain) {
             when (alert) {
+                InfluxAlert.RETRYING -> {
+                    optionalHapticAlert()
+                    Toast.makeText(this, commandText("InfluxDB retrying.", "Retransmission InfluxDB en cours."), Toast.LENGTH_LONG).show()
+                }
                 InfluxAlert.LOST -> {
                     optionalHapticAlert()
-                    Toast.makeText(this, commandText("InfluxDB transmission failed. Check connection and pending writes.",
-                        "Transmission InfluxDB interrompue. Vérifiez la connexion et les envois en attente."), Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, commandText("InfluxDB write failed. Check Diagnostics.",
+                        "Échec InfluxDB. Consultez Diagnostics."), Toast.LENGTH_LONG).show()
                 }
                 InfluxAlert.RECOVERED -> Toast.makeText(this, commandText("InfluxDB transmission restored.",
                     "Transmission InfluxDB rétablie."), Toast.LENGTH_LONG).show()
@@ -75,6 +82,10 @@ class ValidationActivity : AppCompatActivity() {
                 text = commandText("Write failed", "Échec d’écriture") + " ($buckets)"
                 color = "#FFB8C0"
             }
+            InfluxDisplayState.RETRYING -> {
+                text = commandText("Retrying transmission", "Retransmission en cours")
+                color = "#FFD7A6"
+            }
             InfluxDisplayState.PREVIOUS_FAILURES -> {
                 val previous = requireNotNull(status)
                 text = if (previous.activity == "OK" || previous.wearable == "OK")
@@ -91,14 +102,21 @@ class ValidationActivity : AppCompatActivity() {
                 color = "#FFD7A6"
             }
             InfluxDisplayState.NO_WRITES -> {
-                text = commandText("No writes yet", "Aucune écriture")
+                text = commandText("Awaiting first write", "En attente d’écriture")
                 color = "#D8E7E4"
             }
         }
         val pending = status?.pending ?: 0L
-        binding.influxStatusTv.text = if (pending > 0) {
-            "● $text · " + commandText("$pending pending", "$pending en attente")
-        } else "● $text"
+        val age = status?.let(::lastConfirmationSeconds)
+        val confirmation = age?.let {
+            val duration = if (it < 60L) "$it s" else if (it < 3600L) "${it / 60} min" else "${it / 3600} h ${it / 60 % 60} min"
+            commandText("Last confirmation: $duration ago", "Dernière confirmation : il y a $duration")
+        }
+        binding.influxStatusTv.text = buildString {
+            append("● $text")
+            if (pending > 0) append(" · ").append(commandText("$pending pending", "$pending en attente"))
+            if (confirmation != null) append("\n").append(confirmation)
+        }
         binding.influxStatusTv.setTextColor(android.graphics.Color.parseColor(color))
         binding.influxStatusTv.contentDescription = "InfluxDB: " + binding.influxStatusTv.text.toString().removePrefix("● ") +
             if (status != null && status.failures > 0) {
@@ -154,7 +172,7 @@ class ValidationActivity : AppCompatActivity() {
         binding.startRecordingButton.text = localized("Start Recording")
         binding.stopRecordingButton.text = localized("Stop Recording")
         binding.pauseRecordingButton.text = localized("⏸ Pause")
-        binding.toggleActivityButton.text = localized("🚫 Unlabeled activity")
+        binding.toggleActivityButton.text = localized("◯ Unlabeled Activity")
         binding.TirednessValueTextView.text = localized("Fatigue Level:") + " " + binding.TirednessSeekBar.progress
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -165,17 +183,13 @@ class ValidationActivity : AppCompatActivity() {
 
         communicator = WearableCommunicator(
             context = this,
-            onMessageReceivedCallback = { message ->
-                runOnUiThread {
-                    Toast.makeText(this, localized("Message received:") + " " + message, Toast.LENGTH_SHORT).show()
-                }
-            },
             onWearableConnected = { isConnected, appOpen ->
                 runOnUiThread {
                     val wasConnected = wearableDeviceConnected
                     wearableDeviceConnected = isConnected && appOpen
                     if (wasConnected != wearableDeviceConnected) HealthJournal.add(if (wearableDeviceConnected) HealthCode.WATCH_CONNECTED else HealthCode.WATCH_LOST)
                     updateConnectionStatus(isConnected, appOpen)
+                    refreshRecordingButtons()
                     if (wearableDeviceConnected && lifecycle.currentState.isAtLeast(
                             androidx.lifecycle.Lifecycle.State.RESUMED)) {
                         communicator.requestWatchBattery()
@@ -190,16 +204,22 @@ class ValidationActivity : AppCompatActivity() {
                         watchLossAlerted = false
                         Toast.makeText(this@ValidationActivity, commandText("Watch connection restored.", "Connexion à la montre rétablie."), Toast.LENGTH_LONG).show()
                     }
-                    if (!wearableDeviceConnected && wasConnected && isRecording) {
+                    if (!wearableDeviceConnected) {
+                        recoveryJob?.cancel()
+                        recoveryJob = null
+                        recoveryRequiresStop = false
+                    }
+                    if (!wearableDeviceConnected && wasConnected && (isRecording || WatchRegistry(this@ValidationActivity).pinned != null)) {
                         watchLossAlerted = true
                         optionalHapticAlert()
                         Toast.makeText(
                             this@ValidationActivity,
-                            commandText("Watch connection lost. Recording state unknown.", "Connexion perdue. État de l’enregistrement inconnu."),
+                            commandText("Watch disconnected. Collection unverified.", "Montre déconnectée. Collecte non vérifiée."),
                             Toast.LENGTH_LONG
                         ).show()
                         markCommandUncertain()
                     }
+                    if (wearableDeviceConnected) recoverCollectionIfNeeded()
                 }
             }
         )
@@ -232,14 +252,32 @@ class ValidationActivity : AppCompatActivity() {
         setupButtonListeners()
         setupActivityButtons()
         setupBottomNavigation()
+        binding.pullToRefresh.setColorSchemeColors(uiColor("#096B69"))
+        binding.pullToRefresh.setOnRefreshListener { refreshPage() }
+        // Provide an equivalent TalkBack action without adding a visible button.
+        androidx.core.view.ViewCompat.addAccessibilityAction(binding.watchStatusContainer,
+            commandText("Refresh connection", "Actualiser la connexion")) { _, _ ->
+            refreshPage()
+            true
+        }
         applyUiDesign()
+        alignActivityButtons()
         if (WatchRegistry(this).pinned != null) markCommandUncertain()
+        else refreshRecordingButtons()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (canLeaveCollectionScreen()) finish()
+            }
+        })
     }
 
     override fun onResume() {
         super.onResume()
         communicator.registerListeners()
-        if (isRecording && !isPaused && !commandUncertain) startTimer()
+        recoveryRequiresStop = false
+        // A background interval may have hidden a connection loss or a completed command.
+        if (WatchRegistry(this).pinned != null && !commandPending) markCommandUncertain()
+        else if (isRecording && !isPaused && !commandUncertain) startTimer()
         connectionMonitorJob?.cancel()
         connectionMonitorJob = lifecycleScope.launch {
             while (isActive) {
@@ -258,6 +296,9 @@ class ValidationActivity : AppCompatActivity() {
     override fun onPause() {
         connectionMonitorJob?.cancel()
         connectionMonitorJob = null
+        recoveryJob?.cancel()
+        recoveryJob = null
+        wearableDeviceConnected = false
         communicator.unregisterListeners()
         showWatchBattery(null)
         showInfluxStatus(null)
@@ -278,15 +319,127 @@ class ValidationActivity : AppCompatActivity() {
         Toast.makeText(this, commandText(english, french), Toast.LENGTH_LONG).show()
     }
 
+    private var exitWarningToast: Toast? = null
+    private var lastExitWarningAt: Long? = null
+
+    /** Never leave the recording screen while a session may still be running. */
+    private fun canLeaveCollectionScreen(): Boolean {
+        val sessionMayBeActive = isRecording || isPaused || commandUncertain ||
+            WatchRegistry(this).pinned != null
+        if (!sessionMayBeActive && !commandPending) {
+            exitWarningToast?.cancel()
+            exitWarningToast = null
+            lastExitWarningAt = null
+            return true
+        }
+        // Repeated Back presses must not queue identical warnings.
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastExitWarningAt?.let { now - it < 2000L } != true) {
+            lastExitWarningAt = now
+            exitWarningToast?.cancel()
+            val message = when {
+                commandUncertain -> commandText(
+                    "Recording state unknown. Confirm Stop on the watch before leaving.",
+                    "État de la collecte inconnu. Confirmez l’arrêt sur la montre avant de quitter.")
+                sessionMayBeActive -> commandText(
+                    "Recording in progress. Stop recording before leaving.",
+                    "Collecte en cours. Arrêtez la collecte avant de quitter.")
+                else -> commandText(
+                    "Waiting for the watch. Please try again after confirmation.",
+                    "Confirmation de la montre en cours. Réessayez après la confirmation.")
+            }
+            exitWarningToast = Toast.makeText(this, message, Toast.LENGTH_LONG).also { it.show() }
+        }
+        return false
+    }
+
+    private fun refreshRecordingButtons() {
+        binding.startRecordingButton.isEnabled = startAvailable(wearableDeviceConnected, isRecording, commandUncertain, commandGate.busy)
+        binding.stopRecordingButton.isEnabled = stopAvailable(isRecording, commandUncertain, commandGate.starting, commandGate.stopping)
+    }
+
     private fun markCommandUncertain() {
         HealthJournal.add(HealthCode.COMMAND_UNKNOWN)
         commandUncertain = true
         stopTimer()
-        binding.startRecordingButton.isEnabled = false
+        refreshRecordingButtons()
         binding.pauseRecordingButton.isEnabled = false
-        binding.stopRecordingButton.isEnabled = true
         setActivityButtonsEnabled(false)
         binding.TirednessSeekBar.isEnabled = false
+    }
+
+    private fun recoverCollectionIfNeeded() {
+        if (!commandUncertain || !wearableDeviceConnected || commandGate.busy ||
+            recoveryRequiresStop || recoveryJob?.isActive == true ||
+            !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        val registry = WatchRegistry(this)
+        val node = registry.pinned ?: return
+        val session = registry.pinnedSession ?: return // Legacy pins cannot establish exact session identity.
+        val watchId = registry.list().firstOrNull { it.node == node }?.id ?: return
+        recoveryJob = lifecycleScope.launch {
+            val reply = communicator.readCollectionState(session) ?: return@launch
+            fun stillCurrent(): Boolean = wearableDeviceConnected && commandUncertain && !commandGate.busy &&
+                registry.pinned == node && registry.pinnedSession == session &&
+                communicator.lastNodeId == node && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            if (!stillCurrent()) return@launch
+            if (reply.optString("state") == "BUSY") return@launch
+            val snapshot = runCatching {
+                RecoverySnapshot(reply.getString("session"), reply.getString("watchId"),
+                    reply.getString("participant"), reply.getString("profession"),
+                    RecoveryState.valueOf(reply.getString("state")), reply.getLong("elapsedMs"),
+                    reply.getString("activity"), reply.getInt("fatigue"), reply.getBoolean("fatigueEnabled"))
+            }.getOrNull()
+            if (snapshot == null || !validRecoverySnapshot(snapshot, session, watchId,
+                    selectedId.trim(), selectedprofession.trim())) {
+                recoveryRequiresStop = true
+                commandNotice("Session not verified. Confirm Stop.", "Session non vérifiée. Confirmez Stop.")
+                return@launch
+            }
+            communicator.acceptRecoveredInflux(node, reply.optJSONObject("writes"))
+            if (snapshot.state == RecoveryState.STOPPED) {
+                val report = reply.optJSONObject("report")
+                val saved = report != null && report.optString("session") == session &&
+                    report.optString("watchId") == watchId && withContext(Dispatchers.IO) {
+                        SessionHistory(this@ValidationActivity).save(node, report)
+                    }
+                if (!stillCurrent()) return@launch
+                if (!saved || !registry.release(node)) {
+                    recoveryRequiresStop = true
+                    commandNotice("Stop verified; report unavailable. Retry Stop.", "Arrêt vérifié ; bilan indisponible. Réessayez Stop.")
+                    return@launch
+                }
+                commandUncertain = false
+                binding.TirednessSeekBar.isEnabled = true
+                binding.timerTextView.text = formatElapsed(snapshot.elapsedMs)
+                applyStoppedState(verifiedOnWatch = true)
+                return@launch
+            }
+            // A previously requested Stop must not silently become a resumed collection.
+            if (!canResumeAnnotations(snapshot.state, registry.stopRequested)) {
+                recoveryRequiresStop = true
+                commandNotice("Collection still active. Retry Stop.", "Collecte toujours active. Réessayez Stop.")
+                return@launch
+            }
+            isRecording = true
+            isPaused = snapshot.state == RecoveryState.PAUSED
+            selectedActivity = snapshot.activity
+            hasSelectedActivity = true
+            confirmedFatigue = snapshot.fatigue
+            binding.TirednessSeekBar.progress = snapshot.fatigue
+            binding.TirednessSeekBar.isEnabled = snapshot.fatigueEnabled
+            binding.pauseRecordingButton.isEnabled = true
+            binding.pauseRecordingButton.text = localized(if (isPaused) "▶ Resume" else "⏸ Pause")
+            setActivityButtonsEnabled(!isPaused)
+            updateUnlabeledButton()
+            updateActivityButtonColor()
+            updateActivityStatusText()
+            startTime = android.os.SystemClock.elapsedRealtime() - snapshot.elapsedMs
+            binding.timerTextView.text = formatElapsed(snapshot.elapsedMs)
+            commandUncertain = false
+            refreshRecordingButtons()
+            if (isPaused) stopTimer() else startTimer()
+            commandNotice("Collection synchronized.", "Collecte resynchronisée.")
+        }
     }
 
     /** Apply the mobile state transition only after the watch confirms execution. */
@@ -295,8 +448,9 @@ class ValidationActivity : AppCompatActivity() {
             RecordingCommandGate.Decision.QUEUE_STOP -> {
                 // Prioritize pending Stop commands.
                 queuedStop = { confirmedCommand(message, onFailure, onConfirmed) }
-                commandNotice("Stop requested. Waiting for the current command.",
-                    "Arrêt demandé. Attente de la commande en cours.")
+                refreshRecordingButtons()
+                commandNotice("Stop requested.",
+                    "Arrêt demandé.")
                 return
             }
             RecordingCommandGate.Decision.STOP_ALREADY_REQUESTED -> {
@@ -310,8 +464,14 @@ class ValidationActivity : AppCompatActivity() {
             }
             RecordingCommandGate.Decision.SEND -> Unit
         }
-        if (commandUncertain && message != "Action: Stop" && message != "Action: Refresh") {
-            commandNotice("Watch state unknown. Confirm Stop or Refresh first.", "État de la montre inconnu. Confirmez d’abord Stop ou Actualiser.")
+        if (message == RecordingCommandGate.STOP) {
+            // Stop wins over an in-flight recovery snapshot.
+            recoveryJob?.cancel()
+            recoveryJob = null
+            WatchRegistry(this).rememberStopRequest()
+        }
+        if (commandUncertain && message != "Action: Stop") {
+            commandNotice("Watch state unknown. Confirm Stop first.", "État de la montre inconnu. Confirmez d’abord Stop.")
             onFailure()
             return
         }
@@ -321,20 +481,22 @@ class ValidationActivity : AppCompatActivity() {
             onFailure()
             return
         }
+        val requestedSession = if (message.contains("Action: Start")) java.util.UUID.randomUUID().toString() else null
         if (message.contains("Action: Start")) {
+            if (!validSensorSelection(CollectionPreferences(this).sensors)) {
+                commandNotice("Select a sensor in Settings.",
+                    "Sélectionnez un capteur.")
+                onFailure()
+                return
+            }
             val node = communicator.lastNodeId
-            if (node == null || !WatchRegistry(this).pin(node)) {
-                commandNotice("Select and associate a watch in Settings first.", "Sélectionnez et associez une montre dans les paramètres.")
+            if (node == null || !WatchRegistry(this).pin(node, requestedSession)) {
+                commandNotice("Select a watch in Settings.", "Sélectionnez une montre.")
                 onFailure(); return
             }
         }
         commandGate.begin(message)
-        // Allow Stop to queue while Start is awaiting acknowledgement.
-        if (message.contains("Action: Start")) {
-            binding.startRecordingButton.isEnabled = false
-            binding.stopRecordingButton.isEnabled = true
-            uiStyleButton(binding.stopRecordingButton, ContextCompat.getColor(this, android.R.color.holo_red_dark))
-        }
+        refreshRecordingButtons()
         lifecycleScope.launch {
             try {
                 val configuration = if (message.contains("Action: Start")) {
@@ -345,21 +507,22 @@ class ValidationActivity : AppCompatActivity() {
                             require(prefs.serverConfigured)
                             prefs.configuration()
                         }
-                        val sync = ConfigurationSync.synchronize(this@ValidationActivity, node, forStart = true)
-                        if (sync != ConfigSyncResult.CONFIRMED ||
-                            CollectionPreferences(this@ValidationActivity).version() != snapshot.version) {
-                            commandNotice("Configuration not confirmed. Reconnect the watch or check Settings.",
-                                "Configuration non confirmée. Reconnectez la montre ou vérifiez les paramètres.")
+                        val confirmed = withContext(Dispatchers.IO) {
+                            ConfigurationSync.confirmedForStart(this@ValidationActivity, node, snapshot)
+                        }
+                        if (!confirmed) {
+                            commandNotice("Confirm settings before Start.",
+                                "Confirmez les paramètres avant Start.")
                             node?.let { WatchRegistry(this@ValidationActivity).release(it) }
                             applyStoppedState()
                             onFailure()
                             return@launch
                         }
-                        snapshot.startEnvelope(java.util.UUID.randomUUID().toString())
+                        snapshot.startEnvelope(requireNotNull(requestedSession))
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (error: Exception) {
                         HealthJournal.add(HealthCode.CONFIG_INVALID)
-                        commandNotice("Configure InfluxDB in Settings before starting.", "Configurez InfluxDB dans les paramètres avant de démarrer.")
+                        commandNotice("Configure InfluxDB.", "Configurez InfluxDB.")
                         communicator.lastNodeId?.let { WatchRegistry(this@ValidationActivity).release(it) }
                         applyStoppedState()
                         return@launch
@@ -379,6 +542,18 @@ class ValidationActivity : AppCompatActivity() {
                             return@launch
                         }
                         if (message == "Action: Stop" || message == "Action: Refresh") {
+                            if (message == "Action: Stop") {
+                                val node = communicator.lastNodeId
+                                val report = communicator.verifiedStopReport
+                                if (node != null && report != null) {
+                                    val saved = withContext(Dispatchers.IO) {
+                                        SessionHistory(this@ValidationActivity).save(node, report)
+                                    }
+                                    if (!saved) commandNotice("Session report could not be saved.", "Le bilan de collecte n’a pas pu être enregistré.")
+                                } else {
+                                    commandNotice("Stop verified, but session report unavailable.", "Arrêt vérifié, mais bilan de collecte indisponible.")
+                                }
+                            }
                             communicator.lastNodeId?.let { WatchRegistry(this@ValidationActivity).release(it) }
                             commandUncertain = false
                             binding.TirednessSeekBar.isEnabled = true
@@ -391,28 +566,52 @@ class ValidationActivity : AppCompatActivity() {
                         }
                         onConfirmed()
                     }
+                    "START_NOT_STARTED" -> {
+                        HealthJournal.add(HealthCode.COMMAND_REJECTED)
+                        if (message.contains("Action: Start")) {
+                            WatchRegistry(this@ValidationActivity).pinned?.let { WatchRegistry(this@ValidationActivity).release(it) }
+                            commandUncertain = false
+                            applyStoppedState()
+                            commandNotice("Start failed. Check Diagnostics.",
+                                "Démarrage refusé. Consultez Diagnostics.")
+                        } else {
+                            markCommandUncertain()
+                        }
+                        onFailure()
+                    }
                     "REJECTED", "NO_CONNECTION" -> {
                         HealthJournal.add(HealthCode.COMMAND_REJECTED)
                         onFailure()
-                        if (commandNeedsRecovery(message, result)) {
+                        if (message.contains("Action: Start") && result == "NO_CONNECTION") {
+                            WatchRegistry(this@ValidationActivity).pinned?.let { WatchRegistry(this@ValidationActivity).release(it) }
+                            commandUncertain = false
+                            applyStoppedState()
+                        } else if (commandNeedsRecovery(message, result)) {
                             markCommandUncertain()
                         }
-                        commandNotice("Command rejected or watch unavailable. Check the watch.", "Commande refusée ou montre indisponible. Vérifiez la montre.")
+                        if (message.contains("Action: Start") && result == "REJECTED")
+                            commandNotice("Start rejected. Check Diagnostics.",
+                                "Start refusé. Consultez Diagnostics.")
+                        else commandNotice("Command failed.", "Échec de la commande.")
                     }
                     else -> {
                         onFailure()
                         markCommandUncertain()
-                        commandNotice("No execution confirmation. Check the watch and use Stop or Refresh.", "Exécution non confirmée. Vérifiez la montre puis utilisez Stop ou Actualiser.")
+                        if (message == "Action: Stop" || message == "Action: Refresh")
+                            commandNotice("Stop unconfirmed. Retry.",
+                                "Arrêt non confirmé. Réessayez.")
+                        else commandNotice("State unknown. Press Stop.", "État inconnu. Appuyez sur Stop.")
                     }
                 }
             } finally {
                 val stopNext = commandGate.finish()
                 val next = queuedStop
                 queuedStop = null
+                refreshRecordingButtons()
                 // Reserve the next command slot on the main thread.
                 if (stopNext && lifecycle.currentState != androidx.lifecycle.Lifecycle.State.DESTROYED) {
                     next?.invoke()
-                }
+                } else recoverCollectionIfNeeded()
             }
         }
     }
@@ -432,27 +631,28 @@ class ValidationActivity : AppCompatActivity() {
 
     private fun stopRecording(after: () -> Unit = {}) {
         confirmedCommand("Action: Stop") {
-            applyStoppedState()
+            applyStoppedState(verifiedOnWatch = true)
+            communicator.requestInfluxStatus()
             after()
         }
     }
 
-    private fun applyStoppedState() {
-        binding.startRecordingButton.isEnabled = true
-        binding.stopRecordingButton.isEnabled = false
-        uiStyleButton(binding.stopRecordingButton, ContextCompat.getColor(this, android.R.color.darker_gray))
+    private fun applyStoppedState(verifiedOnWatch: Boolean = false) {
         binding.pauseRecordingButton.isEnabled = false
         binding.pauseRecordingButton.text = localized("⏸ Pause")
 
         isRecording = false
         isPaused = false
+        refreshRecordingButtons()
         hasSelectedActivity = false
         setActivityButtonsEnabled(false)
         updateActivityButtonColor()
 
         stopTimer()
 
-        Toast.makeText(this, localized("Recording stopped"), Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (verifiedOnWatch)
+            commandText("Recording stopped.", "Collecte arrêtée.")
+            else localized("Recording stopped"), Toast.LENGTH_SHORT).show()
     }
 
     private fun setupButtonListeners() {
@@ -463,9 +663,6 @@ class ValidationActivity : AppCompatActivity() {
                 confirmedCommand(messageToSend) {
                 confirmedFatigue = fatigue
 
-                binding.startRecordingButton.isEnabled = false
-                binding.stopRecordingButton.isEnabled = true
-                uiStyleButton(binding.stopRecordingButton, ContextCompat.getColor(this, android.R.color.holo_red_dark))
                 setActivityButtonsEnabled(true)
                 binding.TirednessSeekBar.isEnabled = "fatigue" in CollectionPreferences(this@ValidationActivity).sensors
                 binding.pauseRecordingButton.isEnabled = true
@@ -479,7 +676,7 @@ class ValidationActivity : AppCompatActivity() {
                 Toast.makeText(this, localized("Recording started"), Toast.LENGTH_SHORT).show()
                 }
             } else {
-                Toast.makeText(this, commandText("Select a connected PEMESA watch in Settings.", "Sélectionnez une montre PEMESA connectée dans les paramètres."), Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, commandText("Watch unavailable.", "Montre indisponible."), Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -489,7 +686,7 @@ class ValidationActivity : AppCompatActivity() {
                 confirmedCommand("Activity: $requestedActivity") {
                     selectedActivity = requestedActivity
                     hasSelectedActivity = true
-                    updateUnlabeledButton("🛑")
+                    updateUnlabeledButton()
                     updateActivityButtonColor()
                     updateActivityStatusText()
                 }
@@ -499,7 +696,7 @@ class ValidationActivity : AppCompatActivity() {
         }
 
         binding.stopRecordingButton.setOnClickListener {
-            stopRecording()
+            if (stopAvailable(isRecording, commandUncertain, commandGate.starting, commandGate.stopping)) stopRecording()
         }
 
         binding.pauseRecordingButton.setOnClickListener {
@@ -531,10 +728,6 @@ class ValidationActivity : AppCompatActivity() {
     private fun setupBottomNavigation() {
         binding.bottomNavigationView.setOnItemSelectedListener { item ->
             when (item.itemId) {
-                R.id.action_refresh_connection -> {
-                    refreshPage()
-                    true
-                }
                 R.id.action_show_connected_devices -> {
                     lifecycleScope.launch {
                         val nodeList = withContext(Dispatchers.IO) {
@@ -562,19 +755,14 @@ class ValidationActivity : AppCompatActivity() {
                     true
                 }
                 R.id.action_home -> {
-                    val goHome = {
+                    if (!canLeaveCollectionScreen()) {
+                        false
+                    } else {
                         val intent = Intent(this, MainActivity::class.java)
                         intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
                         startActivity(intent)
+                        true
                     }
-                    if (commandPending) {
-                        commandNotice("Waiting for the watch", "Confirmation de la montre en cours")
-                    } else if (isRecording || commandUncertain) {
-                        stopRecording(goHome)
-                    } else {
-                        goHome()
-                    }
-                    true
                 }
                 else -> false
             }
@@ -599,13 +787,43 @@ class ValidationActivity : AppCompatActivity() {
                 }
             }
         }
-        updateUnlabeledButton("🚫")
+        updateUnlabeledButton()
     }
 
     private fun activityButtons() = listOf(
         binding.ActivityButton1, binding.ActivityButton2, binding.ActivityButton3,
         binding.ActivityButton4, binding.ActivityButton5, binding.ActivityButton6
     )
+
+    /** Match all six activity buttons to the tallest natural label, including translated/custom text.
+     * Recalculate only on a width change; no timer or acquisition work.
+     */
+    private fun alignActivityButtons() {
+        val container = binding.recordingButtonsContainer
+        val buttons = activityButtons()
+        var measuredWidth = -1
+        container.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val width = right - left
+            if (width <= 0 || width == measuredWidth || buttons.any { it.width <= 0 })
+                return@addOnLayoutChangeListener
+            measuredWidth = width
+            container.post {
+                if (isDestroyed || container.width != measuredWidth) return@post
+                val naturalHeight = buttons.maxOf { button ->
+                    button.measure(
+                        android.view.View.MeasureSpec.makeMeasureSpec(button.width, android.view.View.MeasureSpec.EXACTLY),
+                        android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
+                    )
+                    button.measuredHeight
+                }
+                buttons.forEach { button ->
+                    if (button.layoutParams.height != naturalHeight) {
+                        button.layoutParams = button.layoutParams.apply { height = naturalHeight }
+                    }
+                }
+            }
+        }
+    }
 
     private fun labelKey(index: Int) = ActivityLabels.key(selectedprofession, index)
 
@@ -632,8 +850,12 @@ class ValidationActivity : AppCompatActivity() {
         return if (index == null) selectedActivity else activityDisplay(index)
     }
 
-    private fun updateUnlabeledButton(prefix: String) {
-        binding.toggleActivityButton.text = "$prefix ${activityDisplay(unlabeledIndex)}"
+    private fun updateUnlabeledButton() {
+        val label = activityDisplay(unlabeledIndex).let { if (it == "Unlabeled activity") "Unlabeled Activity" else it }
+        binding.toggleActivityButton.text = android.text.SpannableString("◯ $label").apply {
+            setSpan(android.text.style.ForegroundColorSpan(uiColor("#B32636")), 0, 1,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 
     private fun setActivityButtonsEnabled(enabled: Boolean) {
@@ -646,18 +868,17 @@ class ValidationActivity : AppCompatActivity() {
         binding.ActivityButton6.isEnabled = enabled
     }
 
+    private fun formatElapsed(elapsedTime: Long): String = String.format(java.util.Locale.ROOT,
+        "%02d:%02d:%02d:%03d", elapsedTime / 3600000, elapsedTime / 60000 % 60,
+        elapsedTime / 1000 % 60, elapsedTime % 1000)
+
     private fun startTimer() {
         stopTimer()
         updateTimerRunnable = object : Runnable {
             override fun run() {
                 if (isRecording && !isPaused && !commandUncertain) {
                     val elapsedTime = android.os.SystemClock.elapsedRealtime() - startTime
-                    val seconds = (elapsedTime / 1000) % 60
-                    val minutes = (elapsedTime / 60000) % 60
-                    val hours = (elapsedTime / 3600000)
-                    val milliseconds = elapsedTime % 1000
-
-                    binding.timerTextView.text = String.format("%02d:%02d:%02d:%03d", hours, minutes, seconds, milliseconds)
+                    binding.timerTextView.text = formatElapsed(elapsedTime)
                     handler.postDelayed(this, 33)
                 }
             }
@@ -681,8 +902,8 @@ class ValidationActivity : AppCompatActivity() {
         else commandText("Watch disconnected", "Montre déconnectée")
         binding.watchStatusSubtitleTv.text = when {
             !isConnected -> commandText("Connection unavailable", "Connexion indisponible")
-            appOpen -> commandText("Application running", "Application ouverte")
-            else -> commandText("Application closed", "Application fermée")
+            appOpen -> commandText("PEMESA service active", "Service PEMESA actif")
+            else -> commandText("PEMESA service inactive", "Service PEMESA inactif")
         }
     }
 
@@ -799,7 +1020,7 @@ class ValidationActivity : AppCompatActivity() {
             setBackgroundColor(uiColor("#FFFFFF"))
             // Preserve the multicolor watch vector; keep the existing tint on other icons.
             itemIconTintList = null
-            listOf(R.id.action_home, R.id.action_refresh_connection).forEach { id ->
+            listOf(R.id.action_home).forEach { id ->
                 val item = menu.findItem(id) ?: return@forEach
                 val drawable = item.icon?.mutate()
                 drawable?.setTint(uiColor("#36566B"))
@@ -902,29 +1123,38 @@ class ValidationActivity : AppCompatActivity() {
         binding.ActivityStatusTextView.text = localized("Current Activity:") + " " + selectedActivityDisplay()
     }
 
+    private var manualRefreshPending = false
+
+    /** Refresh is read-only: never change recording, labels, fatigue or the timer. */
     private fun refreshPage() {
-        if (!wearableDeviceConnected) {
-            lifecycleScope.launch { communicator.checkWearableConnection() }
-            commandNotice("Reconnect, then refresh the watch", "Reconnectez puis actualisez la montre")
-            return
-        }
-        confirmedCommand("Action: Refresh") {
-        selectedActivity = activityLabel(unlabeledIndex)
-        hasSelectedActivity = false
-        updateUnlabeledButton("🛑")
-        updateActivityButtonColor()
-        updateActivityStatusText()
-
-        applyStoppedState()
-        confirmedFatigue = 0
-        binding.TirednessSeekBar.progress = 0
-        binding.timerTextView.text = "00:00:00:000"
-
+        if (manualRefreshPending) return
+        manualRefreshPending = true
+        binding.pullToRefresh.isRefreshing = true
         lifecycleScope.launch {
-            communicator.checkWearableConnection()
-        }
-
-        Toast.makeText(this, localized("Page refreshed"), Toast.LENGTH_SHORT).show()
+            try {
+                communicator.checkWearableConnection()
+                if (wearableDeviceConnected) {
+                    // Connection callback requests battery and InfluxDB write status.
+                    val result = ConfigurationSync.refreshWatchConfiguration(this@ValidationActivity)
+                    if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@launch
+                    when (result) {
+                        WatchRefreshResult.MATCHED -> commandNotice("Watch settings up to date.", "Paramètres de la montre à jour.")
+                        WatchRefreshResult.MISMATCH -> commandNotice("Settings differ. Press Save.",
+                            "Paramètres différents. Appuyez sur Save.")
+                        WatchRefreshResult.UNCONFIRMED -> commandNotice("Settings not confirmed.",
+                            "Paramètres non confirmés.")
+                        WatchRefreshResult.BUSY -> commandNotice("Watch busy. Pull down to retry.", "Montre occupée. Glissez vers le bas pour réessayer.")
+                        WatchRefreshResult.UPDATE_REQUIRED -> commandNotice("Update both PEMESA apps.", "Mettez à jour les deux applications PEMESA.")
+                        WatchRefreshResult.UNAVAILABLE -> commandNotice("Watch settings unavailable.", "Paramètres de la montre indisponibles.")
+                    }
+                } else {
+                    commandNotice("Watch unavailable.",
+                        "Montre indisponible.")
+                }
+            } finally {
+                manualRefreshPending = false
+                binding.pullToRefresh.isRefreshing = false
+            }
         }
     }
 

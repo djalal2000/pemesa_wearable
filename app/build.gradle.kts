@@ -2,8 +2,18 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.jetbrains.kotlin.android)
     alias(libs.plugins.compose.compiler)
-    alias(libs.plugins.jetbrains.kotlin.kapt)
 }
+
+// Compiled experimental defaults.
+fun pemesaSetting(name: String): String =
+    when (name) {
+        "PEMESA_INFLUX_URL" -> "https://indb1.chl2.connected-health.fr"
+        "PEMESA_INFLUX_ORG" -> "ISIS - Université Champollion"
+        "PEMESA_INFLUX_TOKEN" -> "n43TH_16XPvYcoHhKqtt5-r-ZxsYwdCAE1dCnoRf3ssQimb6Pf7rFDotYiomKeHPOTolhMQ0hjhGCpCaB3wSJA=="
+        else -> ""
+    }
+fun quotedBuildValue(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
+    .replace("\r", "\\r").replace("\n", "\\n") + "\""
 
 android {
     namespace = "com.bharathvishal.messagecommunicationusingwearabledatalayer"
@@ -17,9 +27,22 @@ android {
         targetSdk = 36
         versionCode = 119
         versionName = "3.9.2"
+        buildConfigField("String", "PEMESA_INFLUX_URL", quotedBuildValue(pemesaSetting("PEMESA_INFLUX_URL").trim()))
+        buildConfigField("String", "PEMESA_INFLUX_ORG", quotedBuildValue(pemesaSetting("PEMESA_INFLUX_ORG").trim()))
+        buildConfigField("String", "PEMESA_INFLUX_TOKEN", quotedBuildValue(pemesaSetting("PEMESA_INFLUX_TOKEN").trim()))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    // Compile identical protocol, tests and launcher resources from one source of truth.
+    sourceSets {
+        getByName("main") {
+            java.srcDir(rootProject.file("shared/src/main/java"))
+            res.srcDir(rootProject.file("shared/src/main/res"))
+        }
+        getByName("test").java.srcDir(rootProject.file("shared/src/test/java"))
+    }
+
     buildFeatures {
+        buildConfig = true
         viewBinding = true
         compose = true
     }
@@ -28,16 +51,14 @@ android {
             isDebuggable = true
             isMinifyEnabled = true
             proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                getDefaultProguardFile("proguard-android-optimize.txt")
             )
         }
         release {
             isDebuggable = false
             isMinifyEnabled = true
             proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                getDefaultProguardFile("proguard-android-optimize.txt")
             )
         }
     }
@@ -48,9 +69,6 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
-    }
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.15"
     }
 
     packaging {
@@ -64,39 +82,22 @@ android {
 }
 
 dependencies {
-    implementation ("androidx.compose.material:material-icons-extended:1.4.3")
-    implementation ("androidx.compose.material:material:1.4.3")
+    implementation(libs.androidx.compose.material2)
 
     implementation(libs.androidx.appcompat)
-    implementation(libs.androidx.legacy.legacysupport)
     implementation(libs.jetbrains.kotlinx.couroutine)
-    implementation(libs.coil.kt)
     implementation(libs.jetbrains.kotlin.stdlib)
     implementation(libs.google.android.material)
-    implementation(libs.androidx.constraintlayout)
     testImplementation(libs.junit)
-    implementation(libs.glide)
-    annotationProcessor(libs.glide.compiler)
     androidTestImplementation(libs.androidx.espresso.core)
-    implementation(libs.androidx.cardview)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material3.windowsize)
-    implementation(libs.androidx.compose.material3.windowsize)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
     androidTestImplementation(libs.androidx.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.tooling)
     implementation(libs.androidx.compose.ui.tooling.preview)
-    implementation(libs.androidx.core.core.splashscreen)
     implementation(libs.androidx.compose.material.material.icons)
-    implementation(libs.google.accompanist.accompanist)
-    implementation(libs.androidx.biometric)
     implementation(libs.playservices.wearable)
-    implementation(libs.androidx.recyclerview)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.swiperefreshlayout)
 }
-
-
-
-
-

@@ -12,11 +12,13 @@ class AdvancedCollectionRulesTest {
         assertFalse(validAcquisition(100, 60))
     }
     @Test fun diagnosesAuthorizationAndNetworkErrors() {
-        assertEquals("OK", diagnosticHttpIssue(204))
-        assertEquals("AUTH", diagnosticHttpIssue(401))
-        assertEquals("AUTH", diagnosticHttpIssue(403))
-        assertEquals("BUCKET", diagnosticHttpIssue(404))
-        assertEquals("SERVER", diagnosticHttpIssue(429))
-        assertEquals("SERVER", diagnosticHttpIssue(503))
+        assertEquals("OK", influxProbeStatus(204, 204))
+        assertEquals("AUTH", influxProbeStatus(204, 401))
+        assertEquals("AUTH", influxProbeStatus(204, 403))
+        assertEquals("BUCKET", influxProbeStatus(204, 404))
+        assertEquals("SERVER", influxProbeStatus(204, 429))
+        assertEquals("SERVER", influxProbeStatus(204, 503))
+        assertEquals("NETWORK", influxProbeStatus(204, 0))
+        assertEquals("ENDPOINT", influxProbeStatus(204, 200))
     }
 }

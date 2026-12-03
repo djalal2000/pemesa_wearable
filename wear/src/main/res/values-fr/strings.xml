@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quit_pemesa">Quitter</string>
+    <string name="quit_pending">Transmission des données restantes.</string>
+    <string name="quit_control">Une commande est en cours.</string>
+    <string name="quit_verify">Confirmez Stop depuis le téléphone.</string>
+    <string name="collection_ready">Prêt</string>
+    <string name="collection_starting">Démarrage…</string>
+    <string name="collection_running">Collecte en cours</string>
+    <string name="collection_paused">En pause</string>
+    <string name="collection_stopped">Collecte arrêtée</string>
+    <string name="collection_unavailable">État indisponible</string>
+    <string name="phone_connected">Téléphone connecté</string>
+    <string name="phone_disconnected">Téléphone déconnecté</string>
+    <string name="watch_steps_value">%1$s pas</string>
+    <string name="watch_fatigue_value">Fatigue : %1$s/5</string>
+    <string name="watch_permissions_required">Autorisation requise</string>
+    <string name="mobile_device_is_connected">En attente de connexion</string>
+    <string name="notice_preparing">Préparation de la collecte</string>
+    <string name="notice_paused">Collecte en pause</string>
+    <string name="notice_running">Collecte en cours</string>
+    <string name="notice_sending">Transmission des données restantes vers InfluxDB</string>
+    <string name="notice_ready">Prêt pour la collecte</string>
+    <string name="notice_service_unavailable">Service PEMESA indisponible</string>
+    <string name="notice_thermal_critical">PEMESA : température critique. Arrêtez la collecte et laissez refroidir la montre.</string>
+    <string name="notice_thermal_high">PEMESA : surchauffe. Laissez refroidir la montre.</string>
+</resources>

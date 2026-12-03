@@ -20,7 +20,7 @@ internal fun validConfigPayload(payload: String): Boolean = runCatching {
     val json = JSONObject(payload)
     val array = json.getJSONArray("sensors")
     val keys = (0 until array.length()).map { array.getString(it) }.toSet()
-    require(keys.size == array.length() && validSensorSelection(keys))
+    require(keys.size == array.length() && validSensorConfiguration(keys))
     require(validAcquisition(json.getInt("hz"), json.getInt("interval")))
     if (json.has("server")) {
         val server = json.getJSONObject("server")
@@ -67,5 +67,8 @@ internal class WatchConfigurationStore(context: Context) {
         if (!prefs.edit().putString("encrypted", encoded).commit()) return false
         val verified = load(owner) ?: return false
         configMatches(value.version, value.hash, verified.version, verified.hash)
+    }.onFailure { error ->
+        // Never log the configuration, token, or exception message.
+        android.util.Log.w("WatchConfigurationStore", "Secure save failed: " + error.javaClass.simpleName)
     }.getOrDefault(false)
 }

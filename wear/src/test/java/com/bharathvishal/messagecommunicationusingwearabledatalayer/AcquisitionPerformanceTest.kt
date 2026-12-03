@@ -31,8 +31,14 @@ class AcquisitionPerformanceTest {
             Data(timestamp = "", epochMillis = 140L, gyroY = 3.25f)
         )
         val actual = buildString { samples.forEach { it.appendActivityBatchLines(this) } }
-        assertEquals(samples.flatMap { listOf(it.toLineProtocol(), it.toLineProtocolActivity()) }.filter { it.isNotBlank() }.joinToString("\n"), actual)
-        assertTrue(actual.startsWith("inertial_data,person_id=P\\ 1,session_id=S,watch_id=W,label=A\\,B acceX=1.0,magZ=-2.5,sequence=0i 100\n"))
+        val expected = listOf(
+            "inertial_data,person_id=P\\ 1,session_id=S,watch_id=W,label=A\\,B acceX=1.0,magZ=-2.5,sequence=0i 100",
+            "activity,person_id=P\\ 1,session_id=S,watch_id=W,label=A\\,B dummy=1,sequence=0i 100",
+            "activity,person_id=P\\ 1,label=C dummy=1,sequence=1i 120",
+            "inertial_data,person_id=unknown,label=none gyroY=3.25 140",
+            "activity,person_id=unknown,label=none dummy=1 140"
+        ).joinToString("\n")
+        assertEquals(expected, actual)
         assertFalse(actual.contains("NaN"))
     }
 }
